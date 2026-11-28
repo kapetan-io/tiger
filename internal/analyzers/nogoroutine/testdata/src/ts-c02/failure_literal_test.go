@@ -7,9 +7,9 @@
 // for, or t.Cleanup), or the literal returns an error before its Wait and the
 // caller drops that error or goes on. A Wait on an earlier pass of a loop does
 // not cover a Go that a later pass starts, and a literal saved on an earlier
-// pass calls the variables it captured then. A saved literal declared after four
-// followed variables is not followed path by path, so its loop is an expected
-// false positive.
+// pass calls the variables it captured then. A variable declared after four
+// followed variables is not followed path by path, so a loop that calls it is
+// an expected false positive.
 package fixture
 
 import (

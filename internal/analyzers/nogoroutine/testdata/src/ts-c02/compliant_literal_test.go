@@ -1311,7 +1311,8 @@ func TestSavedWaitCalledFromTwoLiteralsBeforeNextPass(t *testing.T) {
 }
 
 // TestSavedWaitCalledFromSubtestBeforeNextPass calls the saved literal from a
-// subtest body that does not call t.Parallel, which runs before t.Run returns.
+// subtest body that does not call t.Parallel, which runs before t.Run returns;
+// the first pass holds the literal that waits.
 func TestSavedWaitCalledFromSubtestBeforeNextPass(t *testing.T) {
 	var wg sync.WaitGroup
 	wait := func() { wg.Wait() }
@@ -1325,11 +1326,12 @@ func TestSavedWaitCalledFromSubtestBeforeNextPass(t *testing.T) {
 	}
 }
 
-// TestSavedWaitCalledFromLiteralBesideItsOwn calls the saved literal through a
-// reassigned variable declared in a literal called where it is written. Both
-// variables are followed path by path; wait is declared before inner, so a
-// call of inner sees the literal wait holds on the path.
-func TestSavedWaitCalledFromLiteralBesideItsOwn(t *testing.T) {
+// TestSavedWaitCalledThroughVariableInCalledLiteral calls the saved literal
+// through a reassigned variable declared in a literal called where it is
+// written. Both variables are followed path by path, and wait is declared
+// before inner, so a call of inner sees the literal wait holds on the path.
+// The first pass holds the literal that waits.
+func TestSavedWaitCalledThroughVariableInCalledLiteral(t *testing.T) {
 	var wg sync.WaitGroup
 	wait := func() { wg.Wait() }
 	wg.Go(func() {})
@@ -1348,8 +1350,9 @@ func TestSavedWaitCalledFromLiteralBesideItsOwn(t *testing.T) {
 
 // TestSavedWaitReplacedBeforeNextPassInCalledLiteralUsingFour loops in a
 // literal called where it is written, which uses all four variables the
-// function around it follows. The literal's own variable still takes a slot,
-// ahead of the four it uses.
+// function around it follows. The literal's own wait is followed first, so it
+// is followed path by path, and fourth is not followed inside the literal. The
+// first pass holds the literal that waits.
 func TestSavedWaitReplacedBeforeNextPassInCalledLiteralUsingFour(t *testing.T) {
 	var wg sync.WaitGroup
 	first := func() { wg.Wait() }

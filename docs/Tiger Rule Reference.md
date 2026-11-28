@@ -889,9 +889,9 @@ skips the `Wait`, and is not caught either. A skipped test passes, so its path i
 success path, but the check reads `t.Skip` as a call that returns and goes on to the
 `Wait`. For a group held in a struct field, it must be reached in an exported method of
 the owning type, or in a method such a method calls. The `Wait` must follow the start
-on every success path. A start that a later pass of a loop reaches again needs a `Wait`
-after that pass's start, so a `Wait` on an earlier pass does not cover it, while a
-deferred `Wait` does.
+on every success path. A start that a loop reaches again on a later pass needs a `Wait`
+after that pass's start. A `Wait` on an earlier pass does not cover it, and a deferred
+`Wait` does.
 
 A `Wait` may sit in a literal that a call after the start runs before it returns. It
 counts when the literal waits on every one of its own success paths. Such a call is a
@@ -912,7 +912,9 @@ path, whether the call sits in the loop or in a literal called inside it, while 
 replacement that reaches the call on a path that has not waited yet does not. A literal
 held in a variable runs with the variables it captured when it was assigned, which a
 later pass or a `goto` may have declared again since, so inside it only the followed
-variables declared before that variable keep the literal the path holds. Each path is followed only for the first four such variables, in source order,
+variables declared before that variable keep the literal the path holds, and a call
+through any other counts only when the waiting literal reaches it on every path. Each
+path is followed only for the first four such variables, in source order,
 that have a literal that may wait, with a called literal's own variables coming before
 the ones it uses from the functions around it, and only while the function is small
 enough to walk every path with them. For the others, the call counts only when the
@@ -1045,8 +1047,8 @@ whether it calls it directly or from a literal called inside the loop, and so
 does `if fast { wait = func() { s.wg.Wait() } } else { s.wg.Wait() }; wait(); return
 errClosed`. A call reached on some path by a replacement that does not wait, before any
 `Wait`, does not count. Beyond the limits listed there (the first four such variables, a
-function too large to walk), for a variable declared inside a called literal, and in a
-function that never returns, the call counts only when every literal that may reach it
+function too large to walk), for a variable declared inside a called literal, unlike
+after a start in the same function, and in a function that never returns, the call counts only when every literal that may reach it
 waits, so the same loop is reported when it never ends.
 
 A call is treated as returning unless it is to the builtin `panic`. A start followed by a

@@ -61,7 +61,7 @@ func (o *owners) literalOnPath(expr ast.Expr, onPath heldOnPath) *ast.FuncLit {
 	return o.literalOf(expr)
 }
 
-func (o *owners) followedLocals(fn function, group *types.Var, always waiters) heldOnPath {
+func (o *owners) heldOnEntry(fn function, group *types.Var, always waiters) heldOnPath {
 	if fn.decl == nil {
 		return heldOnPath{}
 	}
