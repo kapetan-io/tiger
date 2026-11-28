@@ -5,9 +5,8 @@
 // path to the call that has not waited yet, passed to another function, a
 // parallel subtest that no t.Run the function holding the Go calls waits
 // for, or t.Cleanup), or the literal returns an error before its Wait and the
-// caller drops that error or goes on. A saved literal called from a nested
-// literal in a loop (ENG-1043), and one followed after four others, are
-// expected false positives.
+// caller drops that error or goes on. A saved literal followed after four
+// others is an expected false positive.
 package fixture
 
 import (
@@ -1573,21 +1572,85 @@ func TestSavedWaitReplacedInLiteralDeferredByCalledLiteral(t *testing.T) {
 	wait()
 }
 
-// TestSavedWaitCalledFromLiteralBeforeNextPass is an expected false positive
-// (ENG-1043): the first pass always calls the literal that waits, but the call
-// sits in a nested literal, which counts only when the waiting literal reaches
-// it on every path, and a later pass reaches it holding the replacement.
-func TestSavedWaitCalledFromLiteralBeforeNextPass(t *testing.T) {
+// TestSavedWaitCalledFromLiteralAfterGoInLoop starts the goroutine after the
+// replacement inside the loop, so a later pass calls the replacement from the
+// nested literal and leaves the loop without waiting.
+func TestSavedWaitCalledFromLiteralAfterGoInLoop(t *testing.T) {
+	var wg sync.WaitGroup
+	wait := func() { wg.Wait() }
+	for {
+		func() { wait() }()
+		wait = func() {}
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		if testing.Short() {
+			break
+		}
+	}
+}
+
+// TestSavedWaitReplacedOnOneBranchCalledFromLiteral may call the replacement
+// from the nested literal on the branch that replaced it.
+func TestSavedWaitReplacedOnOneBranchCalledFromLiteral(t *testing.T) {
+	var wg sync.WaitGroup
+	wait := func() { wg.Wait() }
+	if testing.Short() {
+		wait = func() {}
+	}
+	wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	func() { wait() }()
+}
+
+// TestSavedWaitCalledFromDeferredLiteralInLoop defers the nested literal, so
+// its call runs as the test returns, holding the replacement.
+func TestSavedWaitCalledFromDeferredLiteralInLoop(t *testing.T) {
 	var wg sync.WaitGroup
 	wait := func() { wg.Wait() }
 	wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
 	for {
-		func() { wait() }()
+		defer func() { wait() }()
 		wait = func() {}
 		if testing.Short() {
 			break
 		}
 	}
+}
+
+// TestSavedWaitCalledFromParallelSubtestThenReplaced calls the saved literal
+// from a parallel subtest started on the t of the subtest that declares it.
+// The parallel body runs after that subtest's body returns, holding the
+// replacement.
+func TestSavedWaitCalledFromParallelSubtestThenReplaced(t *testing.T) {
+	var wg sync.WaitGroup
+	wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	t.Run("x", func(t *testing.T) {
+		wait := func() { wg.Wait() }
+		t.Run("y", func(t *testing.T) {
+			t.Parallel()
+			wait()
+		})
+		wait = func() {}
+	})
+}
+
+// TestSavedWaitCalledFromParallelSubtestInLoop calls the saved literal from a
+// parallel subtest on a loop's first pass; every parallel body runs after the
+// loop has replaced it.
+func TestSavedWaitCalledFromParallelSubtestInLoop(t *testing.T) {
+	var wg sync.WaitGroup
+	wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	t.Run("x", func(t *testing.T) {
+		wait := func() { wg.Wait() }
+		for {
+			t.Run("y", func(t *testing.T) {
+				t.Parallel()
+				wait()
+			})
+			wait = func() {}
+			if testing.Short() {
+				break
+			}
+		}
+	})
 }
 
 // TestSavedSubtestBodyReplacedByParallelBody replaces the plain subtest body

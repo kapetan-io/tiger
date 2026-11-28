@@ -84,9 +84,8 @@ import (
 // literal that another assignment may replace on a path to the call that has
 // not waited yet, in a parallel subtest started on any other t or in
 // t.Cleanup does not count (failure_literal_test.go). A saved literal called
-// from a nested literal in a loop that replaces it after the first pass is
-// reported as an expected false positive (ENG-1043), and so is the same loop
-// after four other followed variables. The goroutine
+// in a loop that replaces it after the first pass, after four other followed
+// variables, is reported as an expected false positive. The goroutine
 // literal of the same group, and any literal inside it, is not a place to
 // Wait, because a Wait there waits on itself (failure_literal_test.go). A Go
 // inside a literal that runs after the outer Wait or alongside it (a parallel

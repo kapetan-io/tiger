@@ -903,16 +903,17 @@ body returns, after every call in it. For such a variable assigned more than onc
 call inside a literal called where it is written, or inside a `t.Run` or `b.Run` body
 that does not call `t.Parallel`, counts as made where that literal runs, and a call
 inside any other literal, such as a deferred one, a goroutine, a parallel subtest or one
-handed to `once.Do`, does not. Each path is followed on its own, so a loop that calls
-the waiting literal on its first pass and replaces it afterwards waits on every path,
-while a replacement that reaches the call on a path that has not waited yet does not.
-Each path is followed only for the first four such variables in a function, in source
-order, that have a literal that may wait, and only while the function is small enough to
-walk every path with them. For the others, and for a call from a nested literal, the
-call counts only when the waiting literal reaches it on every path, so the same loop is
-reported as a known gap when its call sits in a nested literal (ENG-1043), when four
-such variables come before it, or when the function is too large. A variable assigned
-more than 62 times never counts. A body that calls `t.Parallel` also counts when it is
+handed to `once.Do`, does not. Each path is followed on its own, into such a literal
+too, so a loop that calls the waiting literal on its first pass and replaces it
+afterwards waits on every path, whether the call sits in the loop or in a literal called
+inside it, while a replacement that reaches the call on a path that has not waited yet
+does not. Each path is followed only for the first four such variables, in source order,
+that have a literal that may wait, with a called literal's own variables coming before
+the ones it uses from the functions around it, and only while the function is small
+enough to walk every path with them. For the others, the call counts only when the
+waiting literal reaches it on every path, so the same loop is reported as a known gap
+when four such variables come before it, or when the function is too large. A variable
+assigned more than 62 times never counts. A body that calls `t.Parallel` also counts when it is
 started on the `t` of a subtest whose body counts as running before its `t.Run` returns,
 from inside that subtest's body, and through no variable declared outside it. The testing package runs
 it after that body returns, and the `t.Run` that started the subtest waits for it. A
@@ -1034,11 +1035,12 @@ branch only, as in `return func() error { if wait { s.wg.Wait() }; return errClo
 (ENG-1007). Those gaps are not caught. In a method the start relies on and in a function
 with no success exit, a call to a local variable assigned more than once is followed path
 by path, as described above for a `Wait` after a start inside a literal. So a loop
-that calls the waiting literal on its first pass and replaces it afterwards counts, and so
+that calls the waiting literal on its first pass and replaces it afterwards counts, from
+a literal called inside the loop too, and so
 does `if fast { wait = func() { s.wg.Wait() } } else { s.wg.Wait() }; wait(); return
 errClosed`. A call reached on some path by a replacement that does not wait, before any
 `Wait`, does not count. Beyond the limits listed there (the first four such variables, a
-function too large to walk, a call from a nested literal), and in a function that never
+function too large to walk), and in a function that never
 returns, the call counts only when every literal that may reach it waits, so the same loop
 is reported when it never ends.
 

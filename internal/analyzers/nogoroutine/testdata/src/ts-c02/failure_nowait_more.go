@@ -333,3 +333,41 @@ func (s *savedWaitThenSpin) Run() {
 		wait = func() {}
 	}
 }
+
+// replacedOnBranchNested may replace the waiting literal before a literal
+// called where it is written calls it.
+type replacedOnBranchNested struct{ wg sync.WaitGroup }
+
+// Start runs the worker.
+func (r *replacedOnBranchNested) Start() {
+	r.wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+}
+
+// Closed waits unless the program got an argument, then reports the group
+// closed.
+func (r *replacedOnBranchNested) Closed() error {
+	wait := func() { r.wg.Wait() }
+	if len(os.Args) > 1 {
+		wait = func() {}
+	}
+	func() { wait() }()
+	return errClosed
+}
+
+// replacedBeforeDeferredLiteral defers a literal that calls the saved one, so
+// the call runs as Closed returns, after the replacement.
+type replacedBeforeDeferredLiteral struct{ wg sync.WaitGroup }
+
+// Start runs the worker.
+func (r *replacedBeforeDeferredLiteral) Start() {
+	r.wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+}
+
+// Closed replaces the waiting literal after deferring its call, then reports
+// the group closed.
+func (r *replacedBeforeDeferredLiteral) Closed() error {
+	wait := func() { r.wg.Wait() }
+	defer func() { wait() }()
+	wait = func() {}
+	return errClosed
+}

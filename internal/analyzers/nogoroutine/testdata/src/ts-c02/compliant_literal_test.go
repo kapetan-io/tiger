@@ -1276,6 +1276,104 @@ func TestSavedWaitReplacedBeforeNextPass(t *testing.T) {
 	}
 }
 
+// TestSavedWaitCalledFromLiteralBeforeNextPass calls the saved literal from a
+// literal called where it is written; the first pass holds the literal that
+// waits, so every path out of the loop has waited.
+func TestSavedWaitCalledFromLiteralBeforeNextPass(t *testing.T) {
+	var wg sync.WaitGroup
+	wait := func() { wg.Wait() }
+	wg.Go(func() {})
+	for {
+		func() { wait() }()
+		wait = func() {}
+		if testing.Short() {
+			break
+		}
+	}
+}
+
+// TestSavedWaitCalledFromTwoLiteralsBeforeNextPass nests the call two
+// literals deep.
+func TestSavedWaitCalledFromTwoLiteralsBeforeNextPass(t *testing.T) {
+	var wg sync.WaitGroup
+	wait := func() { wg.Wait() }
+	wg.Go(func() {})
+	for {
+		func() {
+			func() { wait() }()
+		}()
+		wait = func() {}
+		if testing.Short() {
+			break
+		}
+	}
+}
+
+// TestSavedWaitCalledFromSubtestBeforeNextPass calls the saved literal from a
+// subtest body that does not call t.Parallel, which runs before t.Run returns.
+func TestSavedWaitCalledFromSubtestBeforeNextPass(t *testing.T) {
+	var wg sync.WaitGroup
+	wait := func() { wg.Wait() }
+	wg.Go(func() {})
+	for {
+		t.Run("x", func(t *testing.T) { wait() })
+		wait = func() {}
+		if testing.Short() {
+			break
+		}
+	}
+}
+
+// TestSavedWaitCalledFromLiteralBesideItsOwn calls the saved literal from a
+// literal that also follows a reassigned variable of its own.
+func TestSavedWaitCalledFromLiteralBesideItsOwn(t *testing.T) {
+	var wg sync.WaitGroup
+	wait := func() { wg.Wait() }
+	wg.Go(func() {})
+	for {
+		func() {
+			inner := func() {}
+			inner = func() { wait() }
+			inner()
+		}()
+		wait = func() {}
+		if testing.Short() {
+			break
+		}
+	}
+}
+
+// TestSavedWaitReplacedBeforeNextPassInCalledLiteralAfterFour loops in a
+// literal called where it is written, inside a function that already follows
+// four variables. The literal's own variable is followed before the ones it
+// uses from around it.
+func TestSavedWaitReplacedBeforeNextPassInCalledLiteralAfterFour(t *testing.T) {
+	var wg sync.WaitGroup
+	first := func() { wg.Wait() }
+	first = func() {}
+	second := func() { wg.Wait() }
+	second = func() {}
+	third := func() { wg.Wait() }
+	third = func() {}
+	fourth := func() { wg.Wait() }
+	fourth = func() {}
+	wg.Go(func() {})
+	func() {
+		wait := func() { wg.Wait() }
+		for {
+			wait()
+			wait = func() {}
+			first()
+			if testing.Short() {
+				break
+			}
+		}
+	}()
+	second()
+	third()
+	fourth()
+}
+
 // TestSavedWaitCalledFromCalledLiteral calls the saved literal from a literal
 // called where it is written, after the last assignment.
 func TestSavedWaitCalledFromCalledLiteral(t *testing.T) {

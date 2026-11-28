@@ -80,6 +80,8 @@ type function struct {
 	typ      *ast.FuncType
 	body     *ast.BlockStmt
 	followed []followedLocal
+	entry    heldIndexes
+	outer    heldOnPath
 }
 
 func functionOf(decl *ast.FuncDecl) function {
@@ -124,6 +126,7 @@ type searchedBody struct {
 	body     *ast.BlockStmt
 	group    *types.Var
 	subtests string
+	holding  heldIndexes
 }
 
 type searchedBodies map[searchedBody]bool
@@ -141,6 +144,7 @@ type waitSearch struct {
 	always        waiters
 	seen          searchedBodies
 	anySavedWaits bool
+	deferred      *ast.CallExpr
 }
 
 func (o *owners) searchFor(always waiters) waitSearch {
@@ -148,7 +152,15 @@ func (o *owners) searchFor(always waiters) waitSearch {
 }
 
 func (w waitSearch) mayWait(body *ast.BlockStmt, group *types.Var, subtests []*types.Var) bool {
-	key := searchedBody{body: body, group: group, subtests: subtestKey(subtests)}
+	return w.mayWaitOnPath(body, group, subtests, heldOnPath{})
+}
+
+func (w waitSearch) mayWaitOnPath(
+	body *ast.BlockStmt, group *types.Var, subtests []*types.Var, onPath heldOnPath,
+) bool {
+	key := searchedBody{
+		body: body, group: group, subtests: subtestKey(subtests), holding: onPath.holding,
+	}
 	if w.seen[key] {
 		return false
 	}
@@ -164,7 +176,7 @@ func (w waitSearch) mayWait(body *ast.BlockStmt, group *types.Var, subtests []*t
 				case *ast.FuncLit, *ast.GoStmt:
 					return false
 				case *ast.CallExpr:
-					found = found || w.callMayWait(expr, group, subtests, heldOnPath{})
+					found = found || w.callMayWait(expr, group, subtests, onPath)
 				}
 				return !found
 			})
@@ -190,7 +202,11 @@ func (w waitSearch) callMayWait(
 		return true
 	}
 	run := w.literalRunBy(call, subtests, onPath)
-	if run.literal != nil && w.mayWait(run.literal.Body, group, run.within(subtests)) {
+	outer := onPath
+	if run.parallel || call == w.deferred {
+		outer = heldOnPath{}
+	}
+	if run.literal != nil && w.mayWaitOnPath(run.literal.Body, group, run.within(subtests), outer) {
 		return true
 	}
 	saved := w.savedIn(call.Fun)
@@ -291,10 +307,11 @@ func (o *owners) uncovered(fn function, query flowQuery, always waiters) (unwait
 	assert.Ok(!query.noSuccess || query.errorReturnsNeedWait,
 		"uncovered: a noSuccess query must also mark error returns as exits")
 	query = o.withShutdown(fn, query, always)
-	fn.followed = o.followedLocals(fn, query.group, always)
+	start := o.followedLocals(fn, query.group, always)
+	fn.followed, fn.entry = start.followed, start.holding
 	walked, err := o.walkPaths(fn, graph, query, always)
 	if err != nil {
-		fn.followed = nil
+		fn.followed, fn.entry = nil, heldIndexes{}
 		walked, err = o.walkPaths(fn, graph, query, always)
 	}
 	assert.Ok(err == nil, "uncovered: worklist reached worklist.NodesMax")
@@ -314,7 +331,9 @@ func (o *owners) walkPaths(
 	exits := false
 	returns := make([]returnCover, len(graph.Blocks))
 	seen := map[stateKey]bool{}
-	work := []flowState{{block: graph.Blocks[0], passed: query.start == nil}}
+	work := []flowState{{
+		block: graph.Blocks[0], passed: query.start == nil, holding: fn.entry,
+	}}
 	i := 0
 	for ; i < len(work) && i < worklist.NodesMax; i++ {
 		state := work[i]
@@ -796,6 +815,7 @@ func (o *owners) waitsIn(
 	if start == nil {
 		start = query.held
 	}
+	deferred := deferredCall(node)
 	ast.Inspect(node, func(inner ast.Node) bool {
 		switch found := inner.(type) {
 		case *ast.FuncLit, *ast.GoStmt:
@@ -808,13 +828,18 @@ func (o *owners) waitsIn(
 					held = heldOnPath{}
 				}
 				search := o.searchFor(always)
+				search.deferred = deferred
 				waits = waits || counted &&
 					search.callMayWait(found, query.group, query.subtests, held)
 				return !waits
 			}
 			waits = waits || counted && o.waitCall(found, query.group, always)
 			if run := o.literalRunBy(found, query.subtests, onPath); !waits && run.literal != nil {
-				kind := o.waitOf(run, query, always)
+				outer := onPath
+				if run.parallel || found == deferred {
+					outer = heldOnPath{}
+				}
+				kind := o.waitOf(run, query, outer, always)
 				waits = kind == waitsOnEveryPath
 				if kind == errorsBeforeWait && erring == nil {
 					erring = found
@@ -826,7 +851,16 @@ func (o *owners) waitsIn(
 	return erring, waits
 }
 
-func (o *owners) waitOf(run literalRun, query flowQuery, always waiters) literalWait {
+func deferredCall(node ast.Node) *ast.CallExpr {
+	if deferred, ok := node.(*ast.DeferStmt); ok {
+		return deferred.Call
+	}
+	return nil
+}
+
+func (o *owners) waitOf(
+	run literalRun, query flowQuery, outer heldOnPath, always waiters,
+) literalWait {
 	literal := run.literal
 	if o.walking[literal] {
 		return givesNoWait
@@ -840,7 +874,9 @@ func (o *owners) waitOf(run literalRun, query flowQuery, always waiters) literal
 	}
 	o.walking[literal] = true
 	defer delete(o.walking, literal)
-	fn := function{decl: o.index.DeclOf(literal), typ: literal.Type, body: literal.Body}
+	fn := function{
+		decl: o.index.DeclOf(literal), typ: literal.Type, body: literal.Body, outer: outer,
+	}
 	inner := flowQuery{
 		group:       query.group,
 		held:        held,

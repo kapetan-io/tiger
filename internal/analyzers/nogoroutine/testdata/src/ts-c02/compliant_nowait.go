@@ -209,3 +209,24 @@ func (s *savedWaitOnOneBranch) Closed(fast bool) error {
 	wait()
 	return errClosed
 }
+
+// reassignedWaitLoopNested calls its saved literal from a literal called
+// where it is written, on the first pass of a loop, then returns only an
+// error.
+type reassignedWaitLoopNested struct{ wg sync.WaitGroup }
+
+// Start runs the worker.
+func (r *reassignedWaitLoopNested) Start() { r.wg.Go(work) }
+
+// Closed waits on the loop's first pass and reports the group closed.
+func (r *reassignedWaitLoopNested) Closed() error {
+	wait := func() { r.wg.Wait() }
+	for {
+		func() { wait() }()
+		wait = func() {}
+		if testing.Short() {
+			break
+		}
+	}
+	return errClosed
+}
