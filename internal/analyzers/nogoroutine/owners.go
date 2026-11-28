@@ -31,6 +31,8 @@ type owners struct {
 	summaries map[*types.Var]waiters
 	outside   map[*types.Var]bool
 	walking   map[*ast.FuncLit]bool
+
+	startCalls map[*ast.SelectorExpr]map[*ast.CallExpr]bool
 }
 
 type span struct {
@@ -47,6 +49,8 @@ func newOwners(pass *analysis.Pass) *owners {
 		summaries: map[*types.Var]waiters{},
 		outside:   map[*types.Var]bool{},
 		walking:   map[*ast.FuncLit]bool{},
+
+		startCalls: map[*ast.SelectorExpr]map[*ast.CallExpr]bool{},
 	}
 	for _, file := range pass.Files {
 		ast.Inspect(file, func(node ast.Node) bool {
@@ -198,12 +202,17 @@ func (o *owners) waited(group *types.Var, sel *ast.SelectorExpr) bool {
 	tryGo := sel.Sel.Name == "TryGo"
 	query := flowQuery{group: group, start: sel, anyPath: tryGo}
 	for _, literal := range o.literalsAround(decl, group, sel) {
-		query.failNowEnds = !tryGo && startsInPlace(literal.body, sel)
+		_, inPlace := startsInPlace(literal.body, sel, nil)
+		query.failNowEnds = !tryGo && inPlace
 		if unwaited, exits := o.uncovered(literal, query, always); exits && !unwaited {
 			return true
 		}
 	}
-	query.failNowEnds = !tryGo && startsInPlace(decl.Body, sel)
+	calls, inPlace := startsInPlace(decl.Body, sel, o.calledInPlace(decl.Body))
+	query.failNowEnds = !tryGo && inPlace
+	if query.failNowEnds {
+		o.startCalls[sel] = calls
+	}
 	if unwaited, _ := o.uncovered(functionOf(decl), query, always); !unwaited {
 		return true
 	}
@@ -218,19 +227,62 @@ func (o *owners) waited(group *types.Var, sel *ast.SelectorExpr) bool {
 	return false
 }
 
-func startsInPlace(body *ast.BlockStmt, sel *ast.SelectorExpr) bool {
+type inPlaceCalls func(*ast.FuncLit) (calls map[*ast.CallExpr]bool, ok bool)
+
+func startsInPlace(
+	body *ast.BlockStmt, sel *ast.SelectorExpr, calledInPlace inPlaceCalls,
+) (map[*ast.CallExpr]bool, bool) {
 	inPlace := true
+	var calls map[*ast.CallExpr]bool
 	ast.Inspect(body, func(node ast.Node) bool {
-		switch node.(type) {
+		switch found := node.(type) {
 		case *ast.FuncLit, *ast.DeferStmt, *ast.GoStmt:
-			if covers(node, sel) {
-				inPlace = false
+			if !covers(node, sel) {
+				return false
+			}
+			literal, isLiteral := found.(*ast.FuncLit)
+			inPlace = isLiteral && calledInPlace != nil
+			if inPlace {
+				calls, inPlace = calledInPlace(literal)
+			}
+			if inPlace {
+				_, inPlace = startsInPlace(literal.Body, sel, nil)
 			}
 			return false
 		}
 		return inPlace
 	})
-	return inPlace
+	return calls, inPlace
+}
+
+func (o *owners) calledInPlace(body *ast.BlockStmt) inPlaceCalls {
+	calls := map[ast.Expr]*ast.CallExpr{}
+	ast.Inspect(body, func(node ast.Node) bool {
+		switch found := node.(type) {
+		case *ast.FuncLit, *ast.DeferStmt, *ast.GoStmt:
+			return false
+		case *ast.CallExpr:
+			calls[ast.Unparen(found.Fun)] = found
+		}
+		return true
+	})
+	return func(literal *ast.FuncLit) (map[*ast.CallExpr]bool, bool) {
+		if calls[literal] != nil {
+			return nil, true
+		}
+		byName := map[*ast.CallExpr]bool{}
+		direct := true
+		ast.Inspect(body, func(node ast.Node) bool {
+			ident, ok := node.(*ast.Ident)
+			if !ok || o.pass.TypesInfo.Uses[ident] == nil || o.soleDefinition(ident) != literal {
+				return true
+			}
+			byName[calls[ident]] = true
+			direct = calls[ident] != nil
+			return direct
+		})
+		return byName, direct && len(byName) > 0
+	}
 }
 
 func (o *owners) literalsAround(

@@ -6,7 +6,10 @@
 // ends nothing, since nothing has started, and a TryGo reads t.FailNow as a
 // call that returns, so its path goes on to the Wait. A literal called where
 // it is written or through a local variable runs on its caller's goroutine, so
-// a t.Fatal in it ends the caller's path as one written in place would.
+// a t.Fatal in it ends the caller's path as one written in place would. A
+// start inside such a literal counts as a start written in place when the
+// test calls it where it is written, or through a local used only in calls
+// made outside a defer, go statement or other literal.
 package fixture
 
 import (
@@ -336,4 +339,54 @@ func TestCalledLiteralTakesTFatalOrWait(t *testing.T) {
 			wg.Wait()
 		}
 	}(t)
+}
+
+func TestStartInCalledLiteralThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	func() { wg.Go(work) }()
+	func() {
+		if testing.Short() {
+			t.Fatal("x")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+func TestStartInSavedLiteralThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func() { wg.Go(work) }
+	start()
+	func() {
+		if testing.Short() {
+			t.Fatal("x")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+func TestStartInDeclaredLiteralThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	var start = func() { wg.Go(work) }
+	start()
+	func() {
+		if testing.Short() {
+			t.Fatal("x")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+func TestErrgroupStartInCalledLiteralThenFatal(t *testing.T) {
+	var g errgroup.Group
+	func() { g.Go(func() error { return nil }) }()
+	func() {
+		if testing.Short() {
+			t.Fatal("x")
+		} else {
+			_ = g.Wait()
+		}
+	}()
 }

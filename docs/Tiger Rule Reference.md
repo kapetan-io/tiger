@@ -998,7 +998,14 @@ runs on the goroutine of the function that calls it, so a `t.Fatal` in it ends t
 path, and that path needs no `Wait`. This holds only for a start written in place, not
 inside a literal, `defer` or `go` statement of its own, in the body that makes the call
 or in a body that reaches the call through literals it calls this way. It does not hold
-when a `t.Run` or `b.Run` body makes the call for a start outside that body. A `TryGo`
+when a `t.Run` or `b.Run` body makes the call for a start outside that body. A start
+inside a literal also counts as written in place when the function being checked calls
+that literal where it is written, or through a local that holds only that literal and is
+used only in such calls, none of them inside a `defer`, `go` statement or another
+literal. The start then runs at those calls, not where the literal is written, so a
+`Wait` before them does not count. This reaches one literal deep and only in the
+function being checked, so a start two literals deep, or inside a literal that a `t.Run`
+or `b.Run` body calls, is still reported. This is a known false positive (ENG-NESTED). A `TryGo`
 needs a `Wait` on some path, and a path through `t.Fatal` still goes on to it.
 
 A function that loops forever or returns only a non-nil error has no success path to
