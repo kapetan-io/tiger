@@ -1047,8 +1047,8 @@ whether it calls it directly or from a literal called inside the loop, and so
 does `if fast { wait = func() { s.wg.Wait() } } else { s.wg.Wait() }; wait(); return
 errClosed`. A call reached on some path by a replacement that does not wait, before any
 `Wait`, does not count. Beyond the limits listed there (the first four such variables, a
-function too large to walk), for a variable declared inside a called literal, unlike
-after a start in the same function, and in a function that never returns, the call counts only when every literal that may reach it
+function too large to walk), for a variable declared inside a called literal, and in a
+function that never returns, the call counts only when every literal that may reach it
 waits, so the same loop is reported when it never ends.
 
 A call is treated as returning unless it is to the builtin `panic`. A start followed by a
