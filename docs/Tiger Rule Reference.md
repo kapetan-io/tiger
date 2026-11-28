@@ -1004,8 +1004,9 @@ that literal where it is written, or through a local that holds only that litera
 used only in such calls, none of them inside a `defer`, `go` statement or another
 literal. The start then runs at those calls, not where the literal is written, so a
 `Wait` before them does not count. This reaches one literal deep and only in the
-function being checked, so a start two literals deep, or inside a literal that a `t.Run`
-or `b.Run` body calls, is still reported. This is a known false positive (ENG-1060). A `TryGo`
+function being checked, so a start two literals deep, in a saved literal called only
+inside another literal, or inside a literal that a `t.Run` or `b.Run` body calls, is
+still reported. This is a known false positive (ENG-1060). A `TryGo`
 needs a `Wait` on some path, and a path through `t.Fatal` still goes on to it.
 
 A function that loops forever or returns only a non-nil error has no success path to
