@@ -61,10 +61,11 @@ func (o *owners) literalOnPath(expr ast.Expr, onPath heldOnPath) *ast.FuncLit {
 	return o.literalOf(expr)
 }
 
-func (o *owners) followedLocals(fn function, group *types.Var, always waiters) []followedLocal {
+func (o *owners) heldOnEntry(fn function, group *types.Var, always waiters) heldOnPath {
 	if fn.decl == nil {
-		return nil
+		return heldOnPath{}
 	}
+	var entry heldIndexes
 	var followed []followedLocal
 	ast.Inspect(fn.body, func(node ast.Node) bool {
 		if _, ok := node.(*ast.FuncLit); ok || len(followed) == heldLocalsMax {
@@ -83,7 +84,30 @@ func (o *owners) followedLocals(fn function, group *types.Var, always waiters) [
 		}
 		return true
 	})
-	return followed
+	if fn.heldAround == nil {
+		return heldOnPath{followed: followed}
+	}
+	for i, around := range fn.heldAround.followed {
+		if len(followed) == heldLocalsMax {
+			break
+		}
+		if o.refersTo(fn.body, around.local) {
+			entry[len(followed)] = fn.heldAround.holding[i]
+			followed = append(followed, around)
+		}
+	}
+	return heldOnPath{followed: followed, holding: entry}
+}
+
+func (o *owners) refersTo(body *ast.BlockStmt, local *types.Var) bool {
+	found := false
+	ast.Inspect(body, func(node ast.Node) bool {
+		if ident, ok := node.(*ast.Ident); ok && o.pass.TypesInfo.Uses[ident] == local {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 func (o *owners) followable(fn function, local *types.Var) ([]*ast.FuncLit, bool) {
