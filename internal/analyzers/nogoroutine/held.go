@@ -84,19 +84,22 @@ func (o *owners) followedLocals(fn function, group *types.Var, always waiters) h
 		}
 		return true
 	})
-	for i, outer := range fn.outer.followed {
+	if fn.heldAround == nil {
+		return heldOnPath{followed: followed}
+	}
+	for i, around := range fn.heldAround.followed {
 		if len(followed) == heldLocalsMax {
 			break
 		}
-		if o.uses(fn.body, outer.local) {
-			entry[len(followed)] = fn.outer.holding[i]
-			followed = append(followed, outer)
+		if o.refersTo(fn.body, around.local) {
+			entry[len(followed)] = fn.heldAround.holding[i]
+			followed = append(followed, around)
 		}
 	}
 	return heldOnPath{followed: followed, holding: entry}
 }
 
-func (o *owners) uses(body *ast.BlockStmt, local *types.Var) bool {
+func (o *owners) refersTo(body *ast.BlockStmt, local *types.Var) bool {
 	found := false
 	ast.Inspect(body, func(node ast.Node) bool {
 		if ident, ok := node.(*ast.Ident); ok && o.pass.TypesInfo.Uses[ident] == local {

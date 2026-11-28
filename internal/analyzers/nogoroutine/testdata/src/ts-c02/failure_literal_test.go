@@ -5,8 +5,11 @@
 // path to the call that has not waited yet, passed to another function, a
 // parallel subtest that no t.Run the function holding the Go calls waits
 // for, or t.Cleanup), or the literal returns an error before its Wait and the
-// caller drops that error or goes on. A saved literal followed after four
-// others is an expected false positive.
+// caller drops that error or goes on. A Wait on an earlier pass of a loop does
+// not cover a Go that a later pass starts, and a literal saved on an earlier
+// pass calls the variables it captured then. A saved literal declared after four
+// followed variables is not followed path by path, so its loop is an expected
+// false positive.
 package fixture
 
 import (
@@ -1573,8 +1576,7 @@ func TestSavedWaitReplacedInLiteralDeferredByCalledLiteral(t *testing.T) {
 }
 
 // TestSavedWaitCalledFromLiteralAfterGoInLoop starts the goroutine after the
-// replacement inside the loop, so a later pass calls the replacement from the
-// nested literal and leaves the loop without waiting.
+// call inside the loop, so the pass that starts it and breaks never waits.
 func TestSavedWaitCalledFromLiteralAfterGoInLoop(t *testing.T) {
 	var wg sync.WaitGroup
 	wait := func() { wg.Wait() }
@@ -1588,8 +1590,24 @@ func TestSavedWaitCalledFromLiteralAfterGoInLoop(t *testing.T) {
 	}
 }
 
-// TestSavedWaitReplacedOnOneBranchCalledFromLiteral may call the replacement
-// from the nested literal on the branch that replaced it.
+// TestSavedWaitReplacedThenCalledFromLiteralInLoop replaces the waiting
+// literal on every pass before a literal called where it is written calls it,
+// so the call never holds the literal that waits.
+func TestSavedWaitReplacedThenCalledFromLiteralInLoop(t *testing.T) {
+	var wg sync.WaitGroup
+	wait := func() { wg.Wait() }
+	wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	for {
+		wait = func() {}
+		func() { wait() }()
+		if testing.Short() {
+			break
+		}
+	}
+}
+
+// TestSavedWaitReplacedOnOneBranchCalledFromLiteral may call the replacement,
+// from a literal called where it is written, on the branch that replaced it.
 func TestSavedWaitReplacedOnOneBranchCalledFromLiteral(t *testing.T) {
 	var wg sync.WaitGroup
 	wait := func() { wg.Wait() }
@@ -1600,8 +1618,9 @@ func TestSavedWaitReplacedOnOneBranchCalledFromLiteral(t *testing.T) {
 	func() { wait() }()
 }
 
-// TestSavedWaitCalledFromDeferredLiteralInLoop defers the nested literal, so
-// its call runs as the test returns, holding the replacement.
+// TestSavedWaitCalledFromDeferredLiteralInLoop defers the literal that calls
+// the saved one, so the call runs as the test returns, holding the
+// replacement.
 func TestSavedWaitCalledFromDeferredLiteralInLoop(t *testing.T) {
 	var wg sync.WaitGroup
 	wait := func() { wg.Wait() }
@@ -1616,7 +1635,7 @@ func TestSavedWaitCalledFromDeferredLiteralInLoop(t *testing.T) {
 }
 
 // TestSavedWaitCalledFromParallelSubtestThenReplaced calls the saved literal
-// from a parallel subtest started on the t of the subtest that declares it.
+// from a parallel subtest started on the t of the subtest that declares wait.
 // The parallel body runs after that subtest's body returns, holding the
 // replacement.
 func TestSavedWaitCalledFromParallelSubtestThenReplaced(t *testing.T) {
@@ -1789,4 +1808,79 @@ func TestSavedWaitReplacedBeforeNextPassAfterFourFollowed(t *testing.T) {
 	second()
 	third()
 	fourth()
+}
+
+// TestSavedLiteralCapturingEarlierPass calls, on the second pass, a literal
+// saved on the first pass. It captured the first pass's wait, which that pass
+// replaced, not the fresh wait the second pass declares.
+func TestSavedLiteralCapturingEarlierPass(t *testing.T) {
+	var wg sync.WaitGroup
+	saved := func() { wg.Wait() }
+	first := true
+	for {
+		wait := func() { wg.Wait() }
+		if testing.Short() {
+			wait = func() { wg.Wait() }
+		}
+		saved()
+		saved = func() { wait() }
+		wait = func() {}
+		if !first {
+			break
+		}
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		first = false
+	}
+}
+
+// TestSavedWaitCalledFromLiteralAfterGoEachPass starts a goroutine on every
+// pass. The second pass's goroutine is followed by a call that holds the
+// replacement, so a Wait on the first pass does not cover it.
+func TestSavedWaitCalledFromLiteralAfterGoEachPass(t *testing.T) {
+	var wg sync.WaitGroup
+	wait := func() { wg.Wait() }
+	for {
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		func() { wait() }()
+		wait = func() {}
+		if testing.Short() {
+			break
+		}
+	}
+}
+
+// TestSavedWaitCalledAfterGoEachPass is the same loop with the saved literal
+// called directly.
+func TestSavedWaitCalledAfterGoEachPass(t *testing.T) {
+	var wg sync.WaitGroup
+	wait := func() { wg.Wait() }
+	for {
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		wait()
+		wait = func() {}
+		if testing.Short() {
+			break
+		}
+	}
+}
+
+// TestSavedLiteralCapturingEarlierGotoPass is the same through a goto that
+// declares wait again without declaring saved again.
+func TestSavedLiteralCapturingEarlierGotoPass(t *testing.T) {
+	var wg sync.WaitGroup
+	saved := func() { wg.Wait() }
+	first := true
+again:
+	wait := func() { wg.Wait() }
+	if testing.Short() {
+		wait = func() { wg.Wait() }
+	}
+	saved()
+	saved = func() { wait() }
+	wait = func() {}
+	if first {
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		first = false
+		goto again
+	}
 }

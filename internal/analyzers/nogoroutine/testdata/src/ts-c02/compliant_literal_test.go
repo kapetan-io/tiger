@@ -1292,8 +1292,9 @@ func TestSavedWaitCalledFromLiteralBeforeNextPass(t *testing.T) {
 	}
 }
 
-// TestSavedWaitCalledFromTwoLiteralsBeforeNextPass nests the call two
-// literals deep.
+// TestSavedWaitCalledFromTwoLiteralsBeforeNextPass calls the saved literal
+// from a literal two levels deep, each called where it is written; the first
+// pass holds the literal that waits.
 func TestSavedWaitCalledFromTwoLiteralsBeforeNextPass(t *testing.T) {
 	var wg sync.WaitGroup
 	wait := func() { wg.Wait() }
@@ -1324,8 +1325,10 @@ func TestSavedWaitCalledFromSubtestBeforeNextPass(t *testing.T) {
 	}
 }
 
-// TestSavedWaitCalledFromLiteralBesideItsOwn calls the saved literal from a
-// literal that also follows a reassigned variable of its own.
+// TestSavedWaitCalledFromLiteralBesideItsOwn calls the saved literal through a
+// reassigned variable declared in a literal called where it is written. Both
+// variables are followed path by path; wait is declared before inner, so a
+// call of inner sees the literal wait holds on the path.
 func TestSavedWaitCalledFromLiteralBesideItsOwn(t *testing.T) {
 	var wg sync.WaitGroup
 	wait := func() { wg.Wait() }
@@ -1343,11 +1346,11 @@ func TestSavedWaitCalledFromLiteralBesideItsOwn(t *testing.T) {
 	}
 }
 
-// TestSavedWaitReplacedBeforeNextPassInCalledLiteralAfterFour loops in a
-// literal called where it is written, inside a function that already follows
-// four variables. The literal's own variable is followed before the ones it
-// uses from around it.
-func TestSavedWaitReplacedBeforeNextPassInCalledLiteralAfterFour(t *testing.T) {
+// TestSavedWaitReplacedBeforeNextPassInCalledLiteralUsingFour loops in a
+// literal called where it is written, which uses all four variables the
+// function around it follows. The literal's own variable still takes a slot,
+// ahead of the four it uses.
+func TestSavedWaitReplacedBeforeNextPassInCalledLiteralUsingFour(t *testing.T) {
 	var wg sync.WaitGroup
 	first := func() { wg.Wait() }
 	first = func() {}
@@ -1364,14 +1367,14 @@ func TestSavedWaitReplacedBeforeNextPassInCalledLiteralAfterFour(t *testing.T) {
 			wait()
 			wait = func() {}
 			first()
+			second()
+			third()
+			fourth()
 			if testing.Short() {
 				break
 			}
 		}
 	}()
-	second()
-	third()
-	fourth()
 }
 
 // TestSavedWaitCalledFromCalledLiteral calls the saved literal from a literal

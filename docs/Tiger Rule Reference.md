@@ -889,7 +889,9 @@ skips the `Wait`, and is not caught either. A skipped test passes, so its path i
 success path, but the check reads `t.Skip` as a call that returns and goes on to the
 `Wait`. For a group held in a struct field, it must be reached in an exported method of
 the owning type, or in a method such a method calls. The `Wait` must follow the start
-on every success path.
+on every success path. A start that a later pass of a loop reaches again needs a `Wait`
+after that pass's start, so a `Wait` on an earlier pass does not cover it, while a
+deferred `Wait` does.
 
 A `Wait` may sit in a literal that a call after the start runs before it returns. It
 counts when the literal waits on every one of its own success paths. Such a call is a
@@ -903,11 +905,14 @@ body returns, after every call in it. For such a variable assigned more than onc
 call inside a literal called where it is written, or inside a `t.Run` or `b.Run` body
 that does not call `t.Parallel`, counts as made where that literal runs, and a call
 inside any other literal, such as a deferred one, a goroutine, a parallel subtest or one
-handed to `once.Do`, does not. Each path is followed on its own, into such a literal
-too, so a loop that calls the waiting literal on its first pass and replaces it
-afterwards waits on every path, whether the call sits in the loop or in a literal called
-inside it, while a replacement that reaches the call on a path that has not waited yet
-does not. Each path is followed only for the first four such variables, in source order,
+handed to `once.Do`, does not. Each path is followed on its own, including into a
+literal called where it is written and such a `t.Run` or `b.Run` body, so a loop that
+calls the waiting literal on its first pass and replaces it afterwards waits on every
+path, whether the call sits in the loop or in a literal called inside it, while a
+replacement that reaches the call on a path that has not waited yet does not. A literal
+held in a variable runs with the variables it captured when it was assigned, which a
+later pass or a `goto` may have declared again since, so inside it only the followed
+variables declared before that variable keep the literal the path holds. Each path is followed only for the first four such variables, in source order,
 that have a literal that may wait, with a called literal's own variables coming before
 the ones it uses from the functions around it, and only while the function is small
 enough to walk every path with them. For the others, the call counts only when the
@@ -1035,14 +1040,14 @@ branch only, as in `return func() error { if wait { s.wg.Wait() }; return errClo
 (ENG-1007). Those gaps are not caught. In a method the start relies on and in a function
 with no success exit, a call to a local variable assigned more than once is followed path
 by path, as described above for a `Wait` after a start inside a literal. So a loop
-that calls the waiting literal on its first pass and replaces it afterwards counts, from
-a literal called inside the loop too, and so
+that calls the waiting literal on its first pass and replaces it afterwards counts,
+whether it calls it directly or from a literal called inside the loop, and so
 does `if fast { wait = func() { s.wg.Wait() } } else { s.wg.Wait() }; wait(); return
 errClosed`. A call reached on some path by a replacement that does not wait, before any
 `Wait`, does not count. Beyond the limits listed there (the first four such variables, a
-function too large to walk), and in a function that never
-returns, the call counts only when every literal that may reach it waits, so the same loop
-is reported when it never ends.
+function too large to walk), for a variable declared inside a called literal, and in a
+function that never returns, the call counts only when every literal that may reach it
+waits, so the same loop is reported when it never ends.
 
 A call is treated as returning unless it is to the builtin `panic`. A start followed by a
 call to a function that loops forever still needs its `Wait`, though the same loop written

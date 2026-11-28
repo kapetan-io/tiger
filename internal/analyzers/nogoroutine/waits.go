@@ -33,6 +33,7 @@ type flowState struct {
 	block     *cfg.Block
 	passed    bool
 	covered   bool
+	deferWait bool
 	failed    bool
 	holding   heldIndexes
 	unchecked literalError
@@ -43,6 +44,7 @@ type stateKey struct {
 	block     int32
 	passed    bool
 	covered   bool
+	deferWait bool
 	unchecked literalError
 	nonNil    nonNilError
 	holding   heldIndexes
@@ -76,12 +78,11 @@ type condition struct {
 type waiters map[*ast.FuncDecl]bool
 
 type function struct {
-	decl     *ast.FuncDecl
-	typ      *ast.FuncType
-	body     *ast.BlockStmt
-	followed []followedLocal
-	entry    heldIndexes
-	outer    heldOnPath
+	decl       *ast.FuncDecl
+	typ        *ast.FuncType
+	body       *ast.BlockStmt
+	held       heldOnPath
+	heldAround *heldOnPath
 }
 
 func functionOf(decl *ast.FuncDecl) function {
@@ -144,7 +145,7 @@ type waitSearch struct {
 	always        waiters
 	seen          searchedBodies
 	anySavedWaits bool
-	deferred      *ast.CallExpr
+	deferredCall  *ast.CallExpr
 }
 
 func (o *owners) searchFor(always waiters) waitSearch {
@@ -152,10 +153,10 @@ func (o *owners) searchFor(always waiters) waitSearch {
 }
 
 func (w waitSearch) mayWait(body *ast.BlockStmt, group *types.Var, subtests []*types.Var) bool {
-	return w.mayWaitOnPath(body, group, subtests, heldOnPath{})
+	return w.mayWaitHolding(body, group, subtests, heldOnPath{})
 }
 
-func (w waitSearch) mayWaitOnPath(
+func (w waitSearch) mayWaitHolding(
 	body *ast.BlockStmt, group *types.Var, subtests []*types.Var, onPath heldOnPath,
 ) bool {
 	key := searchedBody{
@@ -202,11 +203,12 @@ func (w waitSearch) callMayWait(
 		return true
 	}
 	run := w.literalRunBy(call, subtests, onPath)
-	outer := onPath
-	if run.parallel || call == w.deferred {
-		outer = heldOnPath{}
+	around := run.heldWhereRun(onPath)
+	if call == w.deferredCall {
+		around = heldOnPath{}
 	}
-	if run.literal != nil && w.mayWaitOnPath(run.literal.Body, group, run.within(subtests), outer) {
+	if run.literal != nil &&
+		w.mayWaitHolding(run.literal.Body, group, run.within(subtests), around) {
 		return true
 	}
 	saved := w.savedIn(call.Fun)
@@ -307,11 +309,10 @@ func (o *owners) uncovered(fn function, query flowQuery, always waiters) (unwait
 	assert.Ok(!query.noSuccess || query.errorReturnsNeedWait,
 		"uncovered: a noSuccess query must also mark error returns as exits")
 	query = o.withShutdown(fn, query, always)
-	start := o.followedLocals(fn, query.group, always)
-	fn.followed, fn.entry = start.followed, start.holding
+	fn.held = o.followedLocals(fn, query.group, always)
 	walked, err := o.walkPaths(fn, graph, query, always)
 	if err != nil {
-		fn.followed, fn.entry = nil, heldIndexes{}
+		fn.held = heldOnPath{}
 		walked, err = o.walkPaths(fn, graph, query, always)
 	}
 	assert.Ok(err == nil, "uncovered: worklist reached worklist.NodesMax")
@@ -332,14 +333,15 @@ func (o *owners) walkPaths(
 	returns := make([]returnCover, len(graph.Blocks))
 	seen := map[stateKey]bool{}
 	work := []flowState{{
-		block: graph.Blocks[0], passed: query.start == nil, holding: fn.entry,
+		block: graph.Blocks[0], passed: query.start == nil, holding: fn.held.holding,
 	}}
 	i := 0
 	for ; i < len(work) && i < worklist.NodesMax; i++ {
 		state := work[i]
 		key := stateKey{
 			block: state.block.Index, passed: state.passed, covered: state.covered,
-			unchecked: state.unchecked, nonNil: state.nonNil, holding: state.holding,
+			deferWait: state.deferWait, unchecked: state.unchecked, nonNil: state.nonNil,
+			holding: state.holding,
 		}
 		if seen[key] {
 			continue
@@ -378,7 +380,8 @@ func (o *owners) walkPaths(
 		for branch, next := range state.block.Succs {
 			following := flowState{
 				block: next, passed: state.passed, covered: state.covered,
-				unchecked: state.unchecked, nonNil: state.nonNil, holding: state.holding,
+				deferWait: state.deferWait, unchecked: state.unchecked, nonNil: state.nonNil,
+				holding: state.holding,
 			}
 			isNil, compared := o.errorNilOn(state, branch)
 			switch {
@@ -455,6 +458,7 @@ func (o *owners) walk(fn function, state flowState, query flowQuery, always wait
 		}
 		if query.start != nil && covers(node, query.start) {
 			state.passed = true
+			state.covered = state.deferWait
 		}
 		if query.failNowEnds && state.passed && o.failsNow(node) {
 			state.failed = true
@@ -462,11 +466,12 @@ func (o *owners) walk(fn function, state flowState, query flowQuery, always wait
 		}
 		state.unchecked = o.reassigned(node, state.unchecked)
 		state.nonNil = o.carried(fn, node, state.nonNil)
-		onPath := heldOnPath{fn.followed, state.holding}
-		state.holding = o.heldAfter(node, fn.followed, state.holding)
+		onPath := heldOnPath{fn.held.followed, state.holding}
+		state.holding = o.heldAfter(node, fn.held.followed, state.holding)
 		deferred, isDefer := node.(*ast.DeferStmt)
 		if isDefer && query.endless {
-			state.covered = state.covered || o.argsWait(deferred.Call, query, onPath, always)
+			state.deferWait = state.deferWait || o.argsWait(deferred.Call, query, onPath, always)
+			state.covered = state.covered || state.deferWait
 			continue
 		}
 		erring, waits := o.waitsIn(node, query, onPath, always)
@@ -477,6 +482,7 @@ func (o *owners) walk(fn function, state flowState, query flowQuery, always wait
 		if !waits {
 			continue
 		}
+		state.deferWait = state.deferWait || isDefer
 		if isDefer || state.passed {
 			state.covered = true
 		}
@@ -828,18 +834,18 @@ func (o *owners) waitsIn(
 					held = heldOnPath{}
 				}
 				search := o.searchFor(always)
-				search.deferred = deferred
+				search.deferredCall = deferred
 				waits = waits || counted &&
 					search.callMayWait(found, query.group, query.subtests, held)
 				return !waits
 			}
 			waits = waits || counted && o.waitCall(found, query.group, always)
 			if run := o.literalRunBy(found, query.subtests, onPath); !waits && run.literal != nil {
-				outer := onPath
-				if run.parallel || found == deferred {
-					outer = heldOnPath{}
+				around := run.heldWhereRun(onPath)
+				if found == deferred {
+					around = heldOnPath{}
 				}
-				kind := o.waitOf(run, query, outer, always)
+				kind := o.waitOf(run, query, around, always)
 				waits = kind == waitsOnEveryPath
 				if kind == errorsBeforeWait && erring == nil {
 					erring = found
@@ -859,7 +865,7 @@ func deferredCall(node ast.Node) *ast.CallExpr {
 }
 
 func (o *owners) waitOf(
-	run literalRun, query flowQuery, outer heldOnPath, always waiters,
+	run literalRun, query flowQuery, around heldOnPath, always waiters,
 ) literalWait {
 	literal := run.literal
 	if o.walking[literal] {
@@ -875,7 +881,7 @@ func (o *owners) waitOf(
 	o.walking[literal] = true
 	defer delete(o.walking, literal)
 	fn := function{
-		decl: o.index.DeclOf(literal), typ: literal.Type, body: literal.Body, outer: outer,
+		decl: o.index.DeclOf(literal), typ: literal.Type, body: literal.Body, heldAround: &around,
 	}
 	inner := flowQuery{
 		group:       query.group,
@@ -929,6 +935,23 @@ func (o *owners) literalRunBy(
 		subtestBody: true,
 		parallel:    parallel,
 	}
+}
+
+func (run literalRun) heldWhereRun(onPath heldOnPath) heldOnPath {
+	if run.parallel {
+		return heldOnPath{}
+	}
+	if run.saved == nil {
+		return onPath
+	}
+	var inside heldOnPath
+	for i, followed := range onPath.followed {
+		if followed.local.Pos() < run.saved.Pos() {
+			inside.holding[len(inside.followed)] = onPath.holding[i]
+			inside.followed = append(inside.followed, followed)
+		}
+	}
+	return inside
 }
 
 func (run literalRun) within(subtests []*types.Var) []*types.Var {

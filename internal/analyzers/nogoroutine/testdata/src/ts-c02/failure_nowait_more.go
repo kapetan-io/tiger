@@ -371,3 +371,24 @@ func (r *replacedBeforeDeferredLiteral) Closed() error {
 	wait = func() {}
 	return errClosed
 }
+
+// replacedBeforeDeferredLiteralBesideBranchWait defers a literal that calls
+// the saved one, and waits on one branch only. The deferred call runs as
+// Closed returns, holding the replacement, so the other branch never waits.
+type replacedBeforeDeferredLiteralBesideBranchWait struct{ wg sync.WaitGroup }
+
+// Start runs the worker.
+func (r *replacedBeforeDeferredLiteralBesideBranchWait) Start() {
+	r.wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+}
+
+// Closed waits when asked to, then reports the group closed.
+func (r *replacedBeforeDeferredLiteralBesideBranchWait) Closed(fast bool) error {
+	wait := func() { r.wg.Wait() }
+	defer func() { wait() }()
+	wait = func() {}
+	if fast {
+		r.wg.Wait()
+	}
+	return errClosed
+}
