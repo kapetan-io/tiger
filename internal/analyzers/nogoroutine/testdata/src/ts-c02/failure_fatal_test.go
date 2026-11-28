@@ -9,7 +9,7 @@
 // a local runs where the local is called, so a Wait before that call, or a
 // deferred or other indirect call, leaves it unwaited. A start two called
 // literals deep, or in a literal a t.Run or b.Run body calls, is an expected
-// false positive (ENG-NESTED).
+// false positive (ENG-1060).
 package fixture
 
 import (
@@ -242,6 +242,43 @@ func TestSavedStartCalledAfterCalledLiteralFatalOrWait(t *testing.T) {
 	start()
 }
 
+// TestSavedStartDeferredBeforeCalledThenFatal leaks on the t.Fatal path: the
+// deferred call starts a second goroutine after t.Fatal, whichever call is
+// written first.
+func TestSavedStartDeferredBeforeCalledThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func() {
+		wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	}
+	defer start()
+	start()
+	func() {
+		if testing.Short() {
+			t.Fatal("before the deferred start runs")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+// TestSavedStartCleanupBeforeCalledThenFatal leaks on the t.Fatal path: the
+// cleanup starts a second goroutine after t.Fatal.
+func TestSavedStartCleanupBeforeCalledThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func() {
+		wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	}
+	t.Cleanup(start)
+	start()
+	func() {
+		if testing.Short() {
+			t.Fatal("before the cleanup start runs")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
 // TestCalledStartThenSubtestCallsLiteralFatalOrWait leaks on the t.Fatal path:
 // the t.Fatal fails only the subtest, and the parent goes on without waiting.
 func TestCalledStartThenSubtestCallsLiteralFatalOrWait(t *testing.T) {
@@ -261,7 +298,7 @@ func TestCalledStartThenSubtestCallsLiteralFatalOrWait(t *testing.T) {
 }
 
 // TestStartInNestedCalledLiteralThenFatal is an expected false positive
-// (ENG-NESTED): both literals run at once on the test's goroutine, so the
+// (ENG-1060): both literals run at once on the test's goroutine, so the
 // t.Fatal ends the test, but only one called literal around the start is read
 // as written in place.
 func TestStartInNestedCalledLiteralThenFatal(t *testing.T) {
@@ -281,7 +318,7 @@ func TestStartInNestedCalledLiteralThenFatal(t *testing.T) {
 }
 
 // TestSubtestStartInCalledLiteralThenFatal is an expected false positive
-// (ENG-NESTED): the literal runs at once on the subtest's goroutine, so the
+// (ENG-1060): the literal runs at once on the subtest's goroutine, so the
 // t.Fatal ends the subtest, but a called literal around the start is read as
 // written in place only in the function being checked, not in a t.Run body.
 func TestSubtestStartInCalledLiteralThenFatal(t *testing.T) {
@@ -349,8 +386,9 @@ func TestSavedStartCalledInsideLiteralThenFatal(t *testing.T) {
 	}()
 }
 
-// TestSavedStartCalledInsideCalledLiteralThenFatal is reported: the saved
-// literal is called only inside another literal, so the start is not read as
+// TestSavedStartCalledInsideCalledLiteralThenFatal is an expected false
+// positive (ENG-1060): both literals run at once on the test's goroutine,
+// but a saved literal called only inside another literal is not read as
 // written in place.
 func TestSavedStartCalledInsideCalledLiteralThenFatal(t *testing.T) {
 	var wg sync.WaitGroup
@@ -473,7 +511,7 @@ func BenchmarkCalledStartThenSubCallsLiteralFatalOrWait(b *testing.B) {
 }
 
 // BenchmarkSubStartInCalledLiteralThenFatal is an expected false positive
-// (ENG-NESTED): the literal runs at once on the sub-benchmark's goroutine, so
+// (ENG-1060): the literal runs at once on the sub-benchmark's goroutine, so
 // the b.Fatal ends it, but a called literal around the start is read as
 // written in place only in the function being checked, not in a b.Run body.
 func BenchmarkSubStartInCalledLiteralThenFatal(b *testing.B) {

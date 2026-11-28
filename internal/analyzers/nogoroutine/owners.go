@@ -278,7 +278,7 @@ func (o *owners) calledInPlace(body *ast.BlockStmt) inPlaceCalls {
 				return true
 			}
 			byName[calls[ident]] = true
-			direct = calls[ident] != nil
+			direct = direct && calls[ident] != nil
 			return direct
 		})
 		return byName, direct && len(byName) > 0
