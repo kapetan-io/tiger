@@ -2086,6 +2086,11 @@ An entry that matches no package directory sits at the entry's key,
 `tiger.layers.yaml:<line>:1:`. A package with no entry that the analyzer did not report sits at
 the package's first non-test Go file, `<dir>/<file>.go:1:1:`.
 
+`tiger golangci` lines carry no position. Each one leads with the code of the auto rule it is
+about. A line about a config key that no rule owns, such as `run.tests` or
+`linters.exclusions.paths`, leads with the key instead, since no rule code fits it:
+`run.tests is set, but tiger's baseline doesn't set it — remove run.tests`.
+
 The body is prose for a reader who has never seen a `//tiger:` directive. It has three parts in
 a fixed order, separated by ` — `:
 
