@@ -1013,9 +1013,9 @@ group down to that `t.Run` body is called where it is written, outside a `defer`
 statement, or is a `t.Run` body written as the `t.Run` argument, and the test failed is
 declared before the first such `t.Run` body below the group's declaration. A `t.Fatal` on
 the subtest itself there ends only the subtest, and so does a parent's `b.Fatal` under
-`b.Run`, so the path goes on and needs a `Wait`, unless the `t.Fatal` follows the start
-inside the literal that holds it, which ends that literal's path as described above. A
-start inside a `defer` statement never counts this way. A literal called where it is written,
+`b.Run`, so the path goes on and needs a `Wait`, unless the start is written directly in
+a literal and the `t.Fatal` follows it inside that literal, which ends that literal's path
+as described above. A start inside a `defer` or `go` statement never counts this way. A literal called where it is written,
 `defer func() { ... }()` included, or through a local variable that holds it at the call,
 runs on the goroutine of the function that calls it, so a `t.Fatal` in it ends that
 path, and that path needs no `Wait`. This holds only for a start written in place, not

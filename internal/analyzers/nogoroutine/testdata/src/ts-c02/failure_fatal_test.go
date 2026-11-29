@@ -13,8 +13,8 @@
 // in a deferred, t.Cleanup, goroutine or callback literal. A t.Fatal on a
 // parent test is read as ending only the subtest when it runs under b.Run,
 // when the test it fails is a subtest below the body holding the start or,
-// for a start inside a literal a subtest calls, a subtest declared inside the
-// first t.Run body below the group's declaration, or
+// for a start inside a literal a subtest calls, a test variable declared inside
+// the first t.Run body below the group's declaration, or
 // when it is reached through a field, a struct that embeds it, a parameter of
 // a literal the subtest calls, or a variable assigned after its declaration or
 // used by address, or when it runs in a goroutine or a t.Cleanup literal, so
@@ -1372,5 +1372,40 @@ func TestStartInCalledLiteralShadowedParentFatalOrWait(t *testing.T) {
 		} else {
 			wg.Wait()
 		}
+	})
+}
+
+// TestGoSubtestStartInCalledLiteralParentFatalOrWait leaks on the t.Fatal
+// path: t.Run runs on another goroutine, so the test goes on.
+func TestGoSubtestStartInCalledLiteralParentFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	go t.Run("x", func(*testing.T) { // want `TS-C02: this go statement starts a goroutine nobody owns`
+		func() {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		}()
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+// TestSubtestFatalAfterNestedStartInLiteralOrWait leaks on the st.Fatal path:
+// the start is not written directly in the literal holding the st.Fatal, so
+// that st.Fatal ends only the subtest.
+func TestSubtestFatalAfterNestedStartInLiteralOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		func() {
+			func() {
+				wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+			}()
+			if testing.Short() {
+				st.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		}()
 	})
 }

@@ -966,3 +966,20 @@ func TestStartUnderParallelSubtestParentFatal(t *testing.T) {
 		})
 	})
 }
+
+func TestLocalHoldsStartLiteralAndParentFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(*testing.T) {
+		run := func() {
+			func() {
+				wg.Go(work)
+			}()
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		}
+		run()
+	})
+}
