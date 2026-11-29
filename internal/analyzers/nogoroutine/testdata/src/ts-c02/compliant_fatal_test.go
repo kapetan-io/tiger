@@ -16,8 +16,9 @@
 // test binary panics when a parallel subtest is in the chain. That
 // holds as well when a t.Run body, for a group declared above it, reaches the
 // start through a literal it calls or a nested t.Run body, each t.Run body
-// written as the argument or saved to a local used only as one, when the test
-// failed is declared before the first t.Run body below the group's declaration.
+// written as the t.Run argument or saved to a local used only as that argument,
+// when the test failed is declared before the first t.Run body below the
+// group's declaration.
 package fixture
 
 import (

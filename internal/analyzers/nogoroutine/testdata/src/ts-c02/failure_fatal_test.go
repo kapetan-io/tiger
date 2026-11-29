@@ -1606,7 +1606,7 @@ func TestSavedSubtestBodyAlsoCleanupParentFatalOrWait(t *testing.T) {
 
 // TestCalledLiteralRunsSubtestThenTestFatalOrWait leaks on the t.Fatal path
 // the same as with no literal around it: the literal runs on the test's
-// goroutine, and its t.Fatal is not inside the t.Run body that started.
+// goroutine, and its t.Fatal is not inside the t.Run body holding the start.
 func TestCalledLiteralRunsSubtestThenTestFatalOrWait(t *testing.T) {
 	var wg sync.WaitGroup
 	func() {
