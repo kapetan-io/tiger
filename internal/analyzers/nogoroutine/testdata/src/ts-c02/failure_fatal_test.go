@@ -13,8 +13,9 @@
 // in a deferred, t.Cleanup, goroutine or callback literal. A t.Fatal on a
 // parent test is read as ending only the subtest when it runs under b.Run,
 // when the test it fails is a subtest below the body holding the start, or
-// when it is reached through a field, a literal's parameter or a variable
-// assigned after its declaration, so the holder goes on without waiting.
+// when it is reached through a field, a parameter of a literal the body calls
+// or a variable assigned after its declaration, so the holder goes on without
+// waiting.
 package fixture
 
 import (

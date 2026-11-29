@@ -16,16 +16,16 @@ import (
 )
 
 type flowQuery struct {
-	group       *types.Var
-	start       *ast.SelectorExpr
-	held        *ast.SelectorExpr
-	parentsOf   *ast.FuncLit
-	subtests    []*types.Var
-	anyPath     bool
-	noSuccess   bool
-	endless     bool
-	shutdown    bool
-	failNowEnds bool
+	group        *types.Var
+	start        *ast.SelectorExpr
+	held         *ast.SelectorExpr
+	outermostRun *ast.FuncLit
+	subtests     []*types.Var
+	anyPath      bool
+	noSuccess    bool
+	endless      bool
+	shutdown     bool
+	failNowEnds  bool
 
 	errorReturnsNeedWait bool
 }
@@ -898,11 +898,11 @@ func (o *owners) waitOf(
 		decl: o.index.DeclOf(literal), typ: literal.Type, body: literal.Body, heldAround: &around,
 	}
 	inner := flowQuery{
-		group:       query.group,
-		held:        held,
-		failNowEnds: query.failNowEnds && !run.subtestBody,
-		parentsOf:   run.parentsOf(query),
-		subtests:    run.within(query.subtests),
+		group:        query.group,
+		held:         held,
+		failNowEnds:  query.failNowEnds && !run.subtestBody,
+		outermostRun: run.outermostRun(query),
+		subtests:     run.within(query.subtests),
 	}
 	if query.start != nil && len(o.startCalls[query.start][literal.Body]) > 0 {
 		inner.start, inner.held = query.start, nil
@@ -929,14 +929,14 @@ type literalRun struct {
 	abortsUpChain bool
 }
 
-func (run literalRun) parentsOf(query flowQuery) *ast.FuncLit {
+func (run literalRun) outermostRun(query flowQuery) *ast.FuncLit {
 	switch {
 	case !run.subtestBody:
-		return query.parentsOf
+		return query.outermostRun
 	case !run.abortsUpChain:
 		return nil
-	case query.parentsOf != nil:
-		return query.parentsOf
+	case query.outermostRun != nil:
+		return query.outermostRun
 	case query.failNowEnds:
 		return run.literal
 	}
@@ -1273,7 +1273,7 @@ func (o *owners) endsPath(node ast.Node, query flowQuery) bool {
 		return false
 	case query.failNowEnds:
 		return true
-	case query.parentsOf == nil:
+	case query.outermostRun == nil:
 		return false
 	}
 	ident, named := ast.Unparen(test).(*ast.Ident)
@@ -1281,11 +1281,11 @@ func (o *owners) endsPath(node ast.Node, query flowQuery) bool {
 		return false
 	}
 	parent := o.index.Object(ident)
-	if parent == nil || parent.Pos() >= query.parentsOf.Pos() ||
-		parent.Parent() == nil || !parent.Parent().Contains(query.parentsOf.Pos()) {
+	if parent == nil || parent.Pos() >= query.outermostRun.Pos() ||
+		parent.Parent() == nil || !parent.Parent().Contains(query.outermostRun.Pos()) {
 		return false
 	}
-	decl := o.index.DeclOf(query.parentsOf)
+	decl := o.index.DeclOf(query.outermostRun)
 	return decl != nil && !o.assignedAgain(parent, decl) && !o.rebound(parent, decl)
 }
 
