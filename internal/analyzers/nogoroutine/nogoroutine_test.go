@@ -96,14 +96,19 @@ import (
 // goroutine literal of the same group, and any literal inside it, is not a place to
 // Wait, because a Wait there waits on itself (failure_literal_test.go). A Go
 // that runs in a t.Run body after the body calls t.Parallel starts after the
-// body of the test that called t.Run returns. Only a Wait in that body, in a
-// literal it runs, or after the t.Run of a plain subtest whose t started it
-// counts (compliant_literal_test.go); a Wait in that test's t.Cleanup, which
-// runs after its parallel subtests finish, is an expected false positive
-// (failure_literal_test.go, ENG-1071). A Go
+// body of the test that called t.Run returns. Only a Wait in that t.Run body,
+// in a literal it runs, or after the t.Run of a subtest that never calls
+// t.Parallel and on whose t the parallel subtest was started counts
+// (compliant_literal_test.go, failure_literal_test.go). A Wait in that test's
+// t.Cleanup (ENG-1071), a t.Parallel on a branch that returns before the Go,
+// and a parallel subtest run through a slice element are expected false
+// positives (failure_literal_test.go). A Go
 // inside a literal that runs after the outer Wait or alongside it (a saved
 // literal called later that is also handed to another call or holds a TryGo,
-// a deferred or t.Cleanup literal, another group's goroutine), a
+// a deferred or t.Cleanup literal, another group's goroutine), a loop pass
+// that reaches a Go written before t.Parallel after an earlier pass called it,
+// a group in a struct field waited by an exported method before a parallel
+// subtest resumes, a
 // t.Fatal that skips the Wait, and a literal
 // inside a function that returns only a non-nil error are documented gaps
 // (knownmiss_literal_test.go), and so

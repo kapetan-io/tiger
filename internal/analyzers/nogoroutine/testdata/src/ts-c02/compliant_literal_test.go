@@ -9,9 +9,10 @@
 // branch returns the error or fails the test, and counts when the caller
 // returns the call's result or its named error result, handing the error up.
 // A Go that runs in a parallel subtest is waited by a Wait in that subtest, or
-// after the t.Run of the plain subtest whose t started it, which returns only
-// once its parallel subtests finish; a Go that runs before the subtest calls
-// t.Parallel is waited after its t.Run.
+// after the t.Run of a subtest that never calls t.Parallel and on whose t the
+// parallel subtest was started, since that t.Run returns only once its
+// parallel subtests finish; a Go that runs before the subtest calls t.Parallel
+// is waited after its t.Run.
 package fixture
 
 import (
@@ -1671,7 +1672,8 @@ func TestParallelSubtestInGroupWaitedAfterGroup(t *testing.T) {
 }
 
 // TestParallelOnNestedSubtestBeforeStart calls t.Parallel on a nested
-// subtest's t, not on the t of the body that starts, so "x" is not paused.
+// subtest's t, not on the t of the body that starts, so "x" runs before its
+// t.Run returns.
 func TestParallelOnNestedSubtestBeforeStart(t *testing.T) {
 	var wg sync.WaitGroup
 	t.Run("x", func(t *testing.T) {
@@ -1748,4 +1750,29 @@ func TestNestedSubtestStartsBeforeParallel(t *testing.T) {
 		t.Parallel()
 	})
 	wg.Wait()
+}
+
+// TestParallelSubtestOnEmbeddingRunner runs "y" through a struct that embeds
+// the t of "x", so t.Run("x") returns after "y" finishes.
+func TestParallelSubtestOnEmbeddingRunner(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		runner := embedsTest{st}
+		runner.Run("y", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestWaitsInCalledLiteral waits in a literal the parallel
+// subtest calls in place.
+func TestParallelSubtestWaitsInCalledLiteral(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+		func() { wg.Wait() }()
+	})
 }

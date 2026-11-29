@@ -1097,10 +1097,7 @@ func (o *owners) parallelOn(body *ast.BlockStmt, subtest *types.Var, seen search
 func (o *owners) marksParallel(call *ast.CallExpr, subtest *types.Var, seen searched) bool {
 	selector, isSelector := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if isSelector && o.calleeName(selector) == "(*testing.T).Parallel" {
-		if o.promoted(selector) {
-			return o.embeds(selector, subtest)
-		}
-		return o.unalias(o.index.Object(selector.X), selector) == subtest
+		return o.onSubtest(selector, subtest)
 	}
 	decl := o.calledDecl(call)
 	if decl == nil {
@@ -1120,6 +1117,13 @@ func (o *owners) marksParallel(call *ast.CallExpr, subtest *types.Var, seen sear
 		}
 	}
 	return false
+}
+
+func (o *owners) onSubtest(selector *ast.SelectorExpr, subtest *types.Var) bool {
+	if o.promoted(selector) {
+		return o.embeds(selector, subtest)
+	}
+	return o.unalias(o.index.Object(selector.X), selector) == subtest
 }
 
 func (o *owners) promoted(selector *ast.SelectorExpr) bool {

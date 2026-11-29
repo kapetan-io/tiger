@@ -883,19 +883,7 @@ use one. For a group held in a local variable, `Wait` must be reached in the sam
 function. A function literal is a function: a start inside a literal is waited when the
 `Wait` follows it in that literal or in a function around it, whoever calls the literal.
 A start inside a literal that runs after that outer `Wait` or alongside it is not
-caught: a deferred or `t.Cleanup` literal, or a goroutine of another group. A start in
-a parallel subtest is caught. When a `t.Run` body, written as the argument or held by a
-local, calls `t.Parallel` on any path before the point where the start runs, the start
-counts as made after the test that called `t.Run` returns. The body calls `t.Parallel`
-in the ways described for a `Wait` in a `t.Run` body below. The start runs where it is
-written, or where the body calls the literal holding it in place or runs the subtest
-holding it. A `Wait` inside that body, or in a literal it runs, waits for such a
-start. So does a `Wait` after the `t.Run` that started the subtest whose `t` runs the
-parallel one, when that subtest's body counts as running before its `t.Run` returns,
-since that `t.Run` returns once its parallel subtests finish. A `Wait` anywhere else
-around the parallel subtest, deferred or not, does not. Neither does one in the
-`t.Cleanup` of the test that called `t.Run`, although cleanups run after its parallel
-subtests finish, which makes that case an expected false positive (ENG-1071). A literal saved in a local and
+caught: a deferred or `t.Cleanup` literal, or a goroutine of another group. A literal saved in a local and
 called after the `Wait` is caught when every use of the local is a call that runs it in
 place, as described for `t.Fatal` paths below. It is not caught when the local is also handed to another call or copied
 to another local, when the local is declared before the literal is assigned to it, or
@@ -907,6 +895,28 @@ the owning type, or in a method such a method calls. The `Wait` must follow the 
 on every success path. A start that a loop reaches again on a later pass needs a `Wait`
 after that pass's start. A `Wait` on an earlier pass does not cover it, and a deferred
 `Wait` does.
+
+A start that runs in a `t.Run` body after the body calls `t.Parallel` runs only after the
+body of the test that called `t.Run` returns. The body is the `t.Run` argument or a local
+holding it, or any other literal that calls `t.Parallel` on its own `t` and is not
+called where it is written. It calls `t.Parallel` in the ways listed below under "A body calls
+`t.Parallel` when", or in a literal it calls in place, at a point written before the
+point where the start runs, on any branch. The start runs where it is written, where the
+body calls in place the literal holding it or runs the subtest holding it, or, for a
+start in a deferred literal or one the check cannot follow, at the end of the body.
+A `Wait` waits for such a start when it is inside that body or in a literal the body
+runs, or when it follows the `t.Run` of the subtest on whose `t` the parallel subtest
+was started, written as the argument or held by a local, as long as that subtest's body
+never calls `t.Parallel`: its `t.Run` returns only once its parallel subtests finish. A
+`Wait` anywhere else, such as right after the parallel subtest's own `t.Run` or in a
+`defer`, does not count. Three shapes read this way are expected false positives. A
+`Wait` in the `t.Cleanup` of the test that called `t.Run` runs after its parallel
+subtests finish (ENG-1071). A `t.Parallel` on a branch that returns before the start is
+still read as reached before it. A parallel subtest run on its parent's `t` through
+anything but a variable, such as a slice element, makes no `Wait` outside its body
+count. A start that a later pass of a loop reaches after an earlier pass called
+`t.Parallel` is not caught, and neither is a group in a struct field, which an exported
+method that waits on it satisfies wherever it is called.
 
 A `Wait` may sit in a literal that a call after the start runs before it returns. It
 counts when the literal waits on every one of its own success paths. Such a call is a

@@ -325,8 +325,8 @@ func (o *owners) testRunBody(call *ast.CallExpr) *ast.FuncLit {
 }
 
 type testRun struct {
-	on   *ast.SelectorExpr
-	body ast.Expr
+	selector *ast.SelectorExpr
+	body     ast.Expr
 }
 
 func (o *owners) testRunOf(call *ast.CallExpr) (testRun, bool) {
@@ -334,10 +334,10 @@ func (o *owners) testRunOf(call *ast.CallExpr) (testRun, bool) {
 	if !isSelector || len(call.Args) != 2 || o.calleeName(selector) != "(*testing.T).Run" {
 		return testRun{}, false
 	}
-	return testRun{on: selector, body: ast.Unparen(call.Args[1])}, true
+	return testRun{selector: selector, body: ast.Unparen(call.Args[1])}, true
 }
 
-func (o *owners) mayRun(body ast.Expr, literal *ast.FuncLit) bool {
+func (o *owners) mayHold(body ast.Expr, literal *ast.FuncLit) bool {
 	if body == literal {
 		return true
 	}
@@ -469,67 +469,99 @@ func (o *owners) literalsAround(
 			around = nil
 			continue
 		}
-		if paused.parallel && !paused.endsAt(o.subtestOf(literal)) {
+		if paused.parallel && !o.pauseEndsAt(paused, decl, literal) {
 			continue
 		}
-		if !paused.parallel {
-			around = append(around, function{decl: decl, typ: literal.Type, body: literal.Body})
+		if paused.parallel {
+			paused = o.pauseOfRunner(decl, literal)
+			continue
 		}
-		paused = o.pauseOf(decl, literal, sel)
+		around = append(around, function{decl: decl, typ: literal.Type, body: literal.Body})
+		paused = o.pauseOf(decl, literal, parent, sel)
 	}
 	return around, paused.parallel
 }
 
 type pause struct {
 	parallel bool
-	resumer  *types.Var
+	runs     []*ast.SelectorExpr
 }
 
-func (p pause) endsAt(subtest *types.Var) bool {
-	return p.resumer != nil && subtest == p.resumer
+func (o *owners) pauseEndsAt(paused pause, decl *ast.FuncDecl, literal *ast.FuncLit) bool {
+	subtest := o.subtestOf(literal)
+	if subtest == nil || len(paused.runs) == 0 || len(o.testRunsOf(decl, literal)) == 0 {
+		return false
+	}
+	for _, run := range paused.runs {
+		if !o.onSubtest(run, subtest) {
+			return false
+		}
+	}
+	return true
 }
 
-func (o *owners) pauseOf(decl *ast.FuncDecl, literal *ast.FuncLit, sel *ast.SelectorExpr) pause {
+func (o *owners) pauseOf(
+	decl *ast.FuncDecl, literal *ast.FuncLit, parent ast.Node, sel *ast.SelectorExpr,
+) pause {
 	if !o.callsParallelBefore(literal, sel) {
 		return pause{}
 	}
-	runners := o.testRunners(decl, literal)
-	if len(runners) == 1 {
-		return pause{parallel: true, resumer: runners[0]}
+	runs := o.testRunsOf(decl, literal)
+	if len(runs) == 0 && calledWhereWritten(parent, literal) {
+		return pause{}
 	}
-	return pause{parallel: len(runners) > 0}
+	return pause{parallel: true, runs: runs}
+}
+
+func (o *owners) pauseOfRunner(decl *ast.FuncDecl, literal *ast.FuncLit) pause {
+	if !o.callsParallel(literal) {
+		return pause{}
+	}
+	return pause{parallel: true, runs: o.testRunsOf(decl, literal)}
+}
+
+func calledWhereWritten(parent ast.Node, literal *ast.FuncLit) bool {
+	call, ok := parent.(*ast.CallExpr)
+	return ok && ast.Unparen(call.Fun) == literal
 }
 
 func (o *owners) callsParallelBefore(literal *ast.FuncLit, sel *ast.SelectorExpr) bool {
-	sites := o.followStart(literal.Body, sel, crossSubtests).runs[literal.Body]
-	if len(sites) == 0 {
-		sites = []span{spanOf(sel)}
+	runs := o.followStart(literal.Body, sel, crossSubtests).runs
+	if len(runs) == 0 {
+		end := literal.Body.End()
+		runs = map[*ast.BlockStmt][]span{literal.Body: {{from: end, to: end}}}
 	}
 	subtest := o.subtestOf(literal)
-	return o.callsIn(literal.Body, func(call *ast.CallExpr) bool {
+	found := o.callsParallelIn(literal.Body, runs[literal.Body], subtest)
+	ast.Inspect(literal.Body, func(node ast.Node) bool {
+		if inner, ok := node.(*ast.FuncLit); ok && !found {
+			found = o.callsParallelIn(inner.Body, runs[inner.Body], subtest)
+		}
+		return !found
+	})
+	return found
+}
+
+func (o *owners) callsParallelIn(body *ast.BlockStmt, sites []span, subtest *types.Var) bool {
+	return o.callsIn(body, func(call *ast.CallExpr) bool {
 		after := slices.ContainsFunc(sites, func(site span) bool { return call.End() <= site.from })
 		return after && o.marksParallel(call, subtest, searched{})
 	})
 }
 
-func (o *owners) testRunners(decl *ast.FuncDecl, literal *ast.FuncLit) []*types.Var {
-	var runners []*types.Var
+func (o *owners) testRunsOf(decl *ast.FuncDecl, literal *ast.FuncLit) []*ast.SelectorExpr {
+	var runs []*ast.SelectorExpr
 	ast.Inspect(decl.Body, func(node ast.Node) bool {
 		call, ok := node.(*ast.CallExpr)
 		if !ok {
 			return true
 		}
-		run, isRun := o.testRunOf(call)
-		if !isRun || !o.mayRun(run.body, literal) {
-			return true
-		}
-		runner := o.unalias(o.index.Object(run.on.X), run.on)
-		if !slices.Contains(runners, runner) {
-			runners = append(runners, runner)
+		if run, isRun := o.testRunOf(call); isRun && o.mayHold(run.body, literal) {
+			runs = append(runs, run.selector)
 		}
 		return true
 	})
-	return runners
+	return runs
 }
 
 func (o *owners) wraps(node ast.Node) bool {
