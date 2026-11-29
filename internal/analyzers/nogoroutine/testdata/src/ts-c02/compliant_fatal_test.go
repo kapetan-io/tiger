@@ -10,7 +10,9 @@
 // start inside such a literal counts as a start written in place when the
 // body holding it calls it where it is written, or through a local used only
 // in calls made outside a defer or go statement, at any depth of such literals
-// and in a t.Run or b.Run body that holds the group.
+// and in a t.Run or b.Run body that holds the group. A t.Run body that calls
+// t.Fatal on a parent test, directly, in a literal it calls or from a nested
+// t.Run, ends the parent's path too, since t.Run stops its caller then.
 package fixture
 
 import (
@@ -536,4 +538,100 @@ func TestSavedStartWaitedInsideCalledLiteral(t *testing.T) {
 		start()
 		wg.Wait()
 	}()
+}
+
+// TestUnnamedSubtestCallsParentFatal needs no Wait on the t.Fatal path: a
+// subtest that calls FailNow on its parent ends the parent too, since t.Run
+// then stops the parent's goroutine.
+func TestUnnamedSubtestCallsParentFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	wg.Go(work)
+	t.Run("wait", func(*testing.T) {
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+func TestSubtestCallsParentFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	wg.Go(work)
+	t.Run("wait", func(st *testing.T) {
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+func TestSubtestCallsParentFailNowInCalledLiteral(t *testing.T) {
+	var wg sync.WaitGroup
+	wg.Go(work)
+	t.Run("wait", func(st *testing.T) {
+		if testing.Short() {
+			func() { t.FailNow() }()
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+func TestSubtestCallsSavedParentFatalf(t *testing.T) {
+	var wg sync.WaitGroup
+	wg.Go(work)
+	fail := func() { t.Fatalf("short %d", 1) }
+	t.Run("wait", func(st *testing.T) {
+		if testing.Short() {
+			fail()
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+// TestNestedSubtestCallsGrandparentFatal needs no Wait on the t.Fatal path:
+// each t.Run up the chain stops its caller until the test that failed.
+func TestNestedSubtestCallsGrandparentFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	wg.Go(work)
+	t.Run("outer", func(outer *testing.T) {
+		outer.Run("inner", func(inner *testing.T) {
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		})
+	})
+}
+
+func TestNestedSubtestCallsHolderFatal(t *testing.T) {
+	t.Run("outer", func(outer *testing.T) {
+		var wg sync.WaitGroup
+		wg.Go(work)
+		outer.Run("inner", func(inner *testing.T) {
+			if testing.Short() {
+				outer.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		})
+	})
+}
+
+func TestNestedSubtestInHolderCallsTestFatal(t *testing.T) {
+	t.Run("outer", func(outer *testing.T) {
+		var wg sync.WaitGroup
+		wg.Go(work)
+		outer.Run("inner", func(*testing.T) {
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		})
+	})
 }

@@ -10,7 +10,10 @@
 // deferred or other indirect call, leaves it unwaited, at any depth of called
 // literals. A start inside a called literal is read as written in place only
 // in the test's body or in a t.Run or b.Run body that declares the group, not
-// in a deferred, t.Cleanup, goroutine or callback literal.
+// in a deferred, t.Cleanup, goroutine or callback literal. A t.Fatal on a
+// parent test ends only the subtest under b.Run, in a parallel subtest, on a
+// subtest between it and the body holding the start, or through a field or a
+// literal's parameter, so the holder goes on without waiting.
 package fixture
 
 import (
@@ -842,5 +845,113 @@ func TestParentGroupStartTwoLiteralsDownInSubtestThenFatal(t *testing.T) {
 			}()
 		}()
 		t.Fatal("x")
+	})
+}
+
+// BenchmarkSubCallsParentFatalOrWait leaks on the b.Fatal path: b.Run returns
+// to the parent even when its body calls the parent's b.Fatal.
+func BenchmarkSubCallsParentFatalOrWait(b *testing.B) {
+	var wg sync.WaitGroup
+	wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	b.Run("wait", func(sb *testing.B) {
+		if testing.Short() {
+			b.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+func BenchmarkSubCallsParentFatalInCalledLiteral(b *testing.B) {
+	var wg sync.WaitGroup
+	wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	b.Run("wait", func(sb *testing.B) {
+		if testing.Short() {
+			func() { b.Fatal("short") }()
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+// TestNestedSubtestCallsMiddleFatalOrWait leaks on the t.Fatal path: the
+// failed middle subtest returns from t.Run to the test, which goes on
+// without waiting.
+func TestNestedSubtestCallsMiddleFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	t.Run("outer", func(outer *testing.T) {
+		outer.Run("inner", func(inner *testing.T) {
+			if testing.Short() {
+				outer.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		})
+	})
+}
+
+// TestSubtestCallsLiteralParamFatalOrWait leaks on the t.Fatal path: the
+// literal fails the test it is handed, which is the subtest.
+func TestSubtestCallsLiteralParamFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	fail := func(ft *testing.T) { ft.Fatal("short") }
+	t.Run("wait", func(st *testing.T) {
+		if testing.Short() {
+			fail(st)
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+// TestBenchmarkSubCallsTestFatalOrWait leaks on the t.Fatal path: b.Run
+// returns to its caller whatever its body failed.
+func TestBenchmarkSubCallsTestFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	testing.Benchmark(func(b *testing.B) {
+		b.Run("wait", func(*testing.B) {
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		})
+	})
+}
+
+// TestParallelSubtestCallsHolderFatalOrWait leaks on the t.Fatal path: a
+// parallel subtest runs after the body holding the start has returned.
+func TestParallelSubtestCallsHolderFatalOrWait(t *testing.T) {
+	t.Run("outer", func(outer *testing.T) {
+		var wg sync.WaitGroup
+		wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		outer.Run("inner", func(inner *testing.T) {
+			inner.Parallel()
+			if testing.Short() {
+				outer.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		})
+	})
+}
+
+type fatalOwner struct{ t *testing.T }
+
+// TestSubtestCallsFieldFatalOrWait leaks on the t.Fatal path: a field may
+// hold the subtest, so its t.Fatal is read as ending only the subtest.
+func TestSubtestCallsFieldFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	owner := fatalOwner{t: t}
+	t.Run("wait", func(st *testing.T) {
+		if testing.Short() {
+			owner.t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
 	})
 }
