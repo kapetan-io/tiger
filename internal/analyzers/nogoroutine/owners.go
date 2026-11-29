@@ -231,7 +231,7 @@ func (o *owners) waited(group *types.Var, sel *ast.SelectorExpr) bool {
 func (o *owners) startsInPlace(sel *ast.SelectorExpr, body *ast.BlockStmt) bool {
 	calls := o.startCallsIn(body, sel)
 	delete(o.startCalls, sel)
-	if len(calls[body]) == 0 || sel.Sel.Name == "TryGo" {
+	if calls == nil || sel.Sel.Name == "TryGo" {
 		return false
 	}
 	o.startCalls[sel] = calls
@@ -254,16 +254,16 @@ func (o *owners) startCallsIn(
 	work := []ast.Node{sel}
 	i := 0
 	for ; i < len(work) && i < worklist.NodesMax; i++ {
-		held, inPlace := innermostLiteral(body, work[i])
+		around, inPlace := innermostLiteral(body, work[i])
 		if !inPlace {
 			return nil
 		}
-		runs[held.body()] = append(runs[held.body()], spanOf(work[i]))
-		if held.literal == nil || followed[held.literal] {
+		runs[around.body()] = append(runs[around.body()], spanOf(work[i]))
+		if around.literal == nil || followed[around.literal] {
 			continue
 		}
-		followed[held.literal] = true
-		called := o.inPlaceCalls(held, calls)
+		followed[around.literal] = true
+		called := o.inPlaceCalls(around, calls)
 		if len(called) == 0 {
 			return nil
 		}
@@ -275,20 +275,20 @@ func (o *owners) startCallsIn(
 	return runs
 }
 
-type heldLiteral struct {
+type literalAround struct {
 	holder  *ast.BlockStmt
 	literal *ast.FuncLit
 }
 
-func (h heldLiteral) body() *ast.BlockStmt {
+func (h literalAround) body() *ast.BlockStmt {
 	if h.literal == nil {
 		return h.holder
 	}
 	return h.literal.Body
 }
 
-func innermostLiteral(body *ast.BlockStmt, target ast.Node) (heldLiteral, bool) {
-	held := heldLiteral{holder: body}
+func innermostLiteral(body *ast.BlockStmt, target ast.Node) (literalAround, bool) {
+	around := literalAround{holder: body}
 	inPlace := true
 	ast.Inspect(body, func(node ast.Node) bool {
 		if node == nil || node == target || !spanOf(target).inside(node) {
@@ -298,25 +298,27 @@ func innermostLiteral(body *ast.BlockStmt, target ast.Node) (heldLiteral, bool) 
 		case *ast.DeferStmt, *ast.GoStmt:
 			inPlace = false
 		case *ast.FuncLit:
-			if held.literal != nil {
-				held.holder = held.literal.Body
+			if around.literal != nil {
+				around.holder = around.literal.Body
 			}
-			held.literal = found
+			around.literal = found
 		}
 		return inPlace
 	})
-	return held, inPlace
+	return around, inPlace
 }
 
-func (o *owners) inPlaceCalls(held heldLiteral, calls map[ast.Expr]*ast.CallExpr) []*ast.CallExpr {
-	if call := calls[held.literal]; call != nil {
+func (o *owners) inPlaceCalls(
+	around literalAround, calls map[ast.Expr]*ast.CallExpr,
+) []*ast.CallExpr {
+	if call := calls[around.literal]; call != nil {
 		return []*ast.CallExpr{call}
 	}
 	var called []*ast.CallExpr
 	direct := true
-	ast.Inspect(held.holder, func(node ast.Node) bool {
+	ast.Inspect(around.holder, func(node ast.Node) bool {
 		ident, ok := node.(*ast.Ident)
-		if !ok || !direct || o.soleDefinition(ident) != held.literal {
+		if !ok || !direct || o.soleDefinition(ident) != around.literal {
 			return direct
 		}
 		used := o.pass.TypesInfo.Uses[ident]
@@ -324,7 +326,7 @@ func (o *owners) inPlaceCalls(held heldLiteral, calls map[ast.Expr]*ast.CallExpr
 			return true
 		}
 		call := calls[ident]
-		direct = call != nil && spanOf(held.holder).holds(used.Pos())
+		direct = call != nil && spanOf(around.holder).holds(used.Pos())
 		called = append(called, call)
 		return direct
 	})

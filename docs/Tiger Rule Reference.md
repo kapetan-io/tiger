@@ -1008,8 +1008,8 @@ that literal and is used only in such calls, none of them inside a `defer` or `g
 statement or a literal that does not itself count this way. This holds at any depth of
 such literals, and in a `t.Run` or `b.Run` body as for a start written in that body.
 The start then runs at those calls, not where the literal is written, so a `Wait`
-before them does not count, in the body or inside a literal that makes one of them. A `TryGo`
-needs a `Wait` on some path, and a path through `t.Fatal` still goes on to it.
+before them does not count, in the body or inside a literal that makes one of them. A
+`TryGo` needs a `Wait` on some path, and a path through `t.Fatal` still goes on to it.
 
 A function that loops forever or returns only a non-nil error has no success path to
 check, so it is judged by the paths it has. If it returns at all, it counts as a `Wait`

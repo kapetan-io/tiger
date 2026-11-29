@@ -1586,3 +1586,30 @@ func TestSavedWaitAssignedLastCalledInSubtest(t *testing.T) {
 	wg.Go(func() {})
 	t.Run("x", func(t *testing.T) { wait() })
 }
+
+// TestWaitBeforeInnerStartThenWaitAfter waits after the called literal that
+// starts, which covers the start.
+func TestWaitBeforeInnerStartThenWaitAfter(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func() { wg.Go(func() {}) }
+	func() {
+		wg.Wait()
+		start()
+	}()
+	wg.Wait()
+}
+
+// TestErrorBeforeSavedStartDropped returns its error before it calls start(),
+// so the dropped error leaves nothing started.
+func TestErrorBeforeSavedStartDropped(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func() { wg.Go(func() {}) }
+	_ = func() error {
+		if testing.Short() {
+			return errStop
+		}
+		start()
+		wg.Wait()
+		return nil
+	}()
+}

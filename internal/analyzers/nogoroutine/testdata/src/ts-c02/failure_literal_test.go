@@ -1969,3 +1969,68 @@ func TestSubtestCalledStartAfterWaitInsideCalledLiteral(t *testing.T) {
 		}()
 	})
 }
+
+// TestWaitInMiddleLiteralBeforeInnerStart leaks: the innermost literal calls
+// start() after the middle literal's only Wait.
+func TestWaitInMiddleLiteralBeforeInnerStart(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func() {
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	}
+	func() {
+		wg.Wait()
+		func() { start() }()
+	}()
+}
+
+// TestSavedRunnerWaitsThenStarts leaks: the saved runner waits, then starts.
+func TestSavedRunnerWaitsThenStarts(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func() {
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	}
+	run := func() {
+		wg.Wait()
+		start()
+	}
+	run()
+}
+
+// TestSavedRunnerCalledTwice leaks: the second run's start is never waited.
+func TestSavedRunnerCalledTwice(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func() {
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	}
+	run := func() {
+		wg.Wait()
+		start()
+	}
+	run()
+	run()
+}
+
+// TestLiteralAroundSavedStartWaitsBeforeCall leaks: the literal holding the
+// saved start waits before it calls start().
+func TestLiteralAroundSavedStartWaitsBeforeCall(t *testing.T) {
+	var wg sync.WaitGroup
+	outer := func() {
+		start := func() {
+			wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		}
+		wg.Wait()
+		start()
+	}
+	outer()
+}
+
+// TestWaitInSiblingLiteralBeforeStart leaks: the literal that waits runs
+// before the one that starts.
+func TestWaitInSiblingLiteralBeforeStart(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func() {
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	}
+	func() { wg.Wait() }()
+	func() { start() }()
+}
