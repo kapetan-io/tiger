@@ -460,7 +460,7 @@ func (o *owners) walk(fn function, state flowState, query flowQuery, always wait
 		if query.shutdown && state.passed && o.givesUp(node.Pos(), query.start) {
 			state.covered = true
 		}
-		if query.start != nil && covers(node, query.start) {
+		if query.start != nil && o.startsAt(node, query.start) {
 			state.passed = true
 			state.covered = state.deferredWait
 		}
@@ -788,6 +788,20 @@ func (o *owners) comparedWithNil(cond *ast.BinaryExpr, unchecked literalError) b
 	}
 	compared := o.index.Object(result)
 	return compared != nil && (compared == unchecked.bound || compared == unchecked.alias)
+}
+
+func (o *owners) startsAt(node ast.Node, start *ast.SelectorExpr) bool {
+	calls := o.startCalls[start]
+	if len(calls) == 0 {
+		return covers(node, start)
+	}
+	found := false
+	ast.Inspect(node, func(inner ast.Node) bool {
+		call, isCall := inner.(*ast.CallExpr)
+		found = found || isCall && calls[call]
+		return !found
+	})
+	return found
 }
 
 func covers(node ast.Node, start *ast.SelectorExpr) bool {
