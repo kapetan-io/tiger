@@ -970,6 +970,27 @@ func TestGolangciAuditReportsMoreKeysThatHideFindings(t *testing.T) {
 	}
 }
 
+// TestGolangciDisabledNameOutsideTheBaselineSkipsNothing covers a name under
+// linters.disable that is not a linter in tiger's baseline, such as a typo.
+//
+// Goal: it skips no rule, so the linter it was meant to name is still reported
+// missing.
+func TestGolangciDisabledNameOutsideTheBaselineSkipsNothing(t *testing.T) {
+	dir := initThenEdit(t,
+		[2]string{"        - lll\n", ""},
+		[2]string{
+			"    default: standard\n",
+			"    default: standard\n    disable:\n        - llll\n",
+		},
+	)
+	got := run(t, "golangci", "-C", dir)
+	assert.Equal(t, command.ExitFindings, got.code)
+	assert.Equal(t, "TS-L02: lll is missing from linters.enable, so nothing enforces the rule "+
+		"\"lines at most 100 columns\" — add lll to linters.enable\n"+
+		"tiger: 1 auto rules unenforced\n", got.stdout)
+	assert.Empty(t, got.stderr)
+}
+
 // TestGolangciDisabledReviveStillReportsAPresetThatHidesFindings covers a
 // disabled linter whose rule owns linters.exclusions.presets.
 //
@@ -1126,19 +1147,39 @@ func TestGolangciDisabledLinterSkipsItsAutoRules(t *testing.T) {
 // TestGolangciDisabledLinterWrittenAsTextSkipsItsAutoRules covers a
 // linters.disable written as one string, which golangci-lint splits on commas.
 //
-// Goal: each linter in the string is skipped as in the list form, and a
-// linters.disable holding a block is reported by key.
+// Goal: each linter in the string is skipped as in the list form. A space after
+// a comma is reported, since golangci-lint keeps it and refuses the config, and
+// the spaced name skips nothing. A linters.disable holding a block is reported
+// by key.
 func TestGolangciDisabledLinterWrittenAsTextSkipsItsAutoRules(t *testing.T) {
 	dir := initThenEdit(t,
 		[2]string{"        - wrapcheck\n", ""},
+		[2]string{"        - lll\n", ""},
 		[2]string{
 			"    default: standard\n",
-			"    default: standard\n    disable: wrapcheck, errcheck\n",
+			"    default: standard\n    disable: wrapcheck,lll\n",
 		},
 	)
 	got := run(t, "golangci", "-C", dir)
 	assert.Equal(t, command.ExitClean, got.code)
 	assert.Empty(t, got.stdout)
+	assert.Empty(t, got.stderr)
+
+	dir = initThenEdit(t,
+		[2]string{"        - wrapcheck\n", ""},
+		[2]string{"        - lll\n", ""},
+		[2]string{
+			"    default: standard\n",
+			"    default: standard\n    disable: wrapcheck, lll\n",
+		},
+	)
+	got = run(t, "golangci", "-C", dir)
+	assert.Equal(t, command.ExitFindings, got.code)
+	assert.Equal(t, "TS-L02: lll is missing from linters.enable, so nothing enforces the rule "+
+		"\"lines at most 100 columns\" — add lll to linters.enable\n"+
+		"linters.disable lists \" lll\", and golangci-lint keeps the space, so it refuses to "+
+		"load the config — write lll with no space around it\n"+
+		"tiger: 2 auto rules unenforced\n", got.stdout)
 	assert.Empty(t, got.stderr)
 
 	dir = initThenEdit(t, [2]string{

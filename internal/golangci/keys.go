@@ -78,8 +78,9 @@ func (a *keyAudit) expand(task keyTask) {
 		return
 	}
 	task.present = task.present && task.got != nil
-	if _, listed := disabledNames(task.got); joined == "linters.disable" && listed {
+	if names, listed := disabledNames(task.got); joined == "linters.disable" && listed {
 		a.disabledFormatters()
+		a.spacedNames(names)
 		return
 	}
 	if _, owned := a.owned[joined]; owned {
@@ -170,11 +171,7 @@ func disabledNames(value any) ([]string, bool) {
 	case nil:
 		return nil, true
 	case string:
-		names := strings.Split(value, ",")
-		for i := range names {
-			names[i] = strings.TrimSpace(names[i])
-		}
-		return names, true
+		return strings.Split(value, ","), true
 	case []any:
 		names := []string{}
 		for _, name := range value {
@@ -204,6 +201,17 @@ func (a *keyAudit) disabledFormatters() {
 				"golangci-lint refuses to load the config — remove %[2]s from linters.disable",
 				rule.RuleID, rule.Linter),
 		})
+	}
+}
+
+func (a *keyAudit) spacedNames(names []string) {
+	for _, name := range names {
+		if name == strings.TrimSpace(name) {
+			continue
+		}
+		a.report(fmt.Sprintf("linters.disable lists %q, and golangci-lint keeps the space, so "+
+			"it refuses to load the config — write %s with no space around it",
+			name, strings.TrimSpace(name)))
 	}
 }
 
