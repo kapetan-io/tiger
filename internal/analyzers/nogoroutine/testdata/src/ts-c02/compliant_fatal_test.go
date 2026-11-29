@@ -14,9 +14,9 @@
 // t.Fatal on a parent test, directly, in a literal it calls or from a nested
 // t.Run, ends the parent's path too, since t.Run stops its caller then, or the
 // test binary panics when a parallel subtest is in the chain. That
-// holds as well for a start inside a literal a t.Run body calls or inside a
-// nested t.Run body, each t.Run body written as the argument or saved to a
-// local used only as one, for a group declared above that body, when the test
+// holds as well when a t.Run body, for a group declared above it, reaches the
+// start through a literal it calls or a nested t.Run body, each t.Run body
+// written as the argument or saved to a local used only as one, when the test
 // failed is declared before the first t.Run body below the group's declaration.
 package fixture
 

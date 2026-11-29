@@ -216,7 +216,7 @@ func (o *owners) waited(group *types.Var, sel *ast.SelectorExpr) bool {
 		case inPlace && !query.failNowEnds:
 			query.outermostRun = o.chainBelowHolder(decl, group, sel).outermostRun
 		case !inPlace && !tryGo && !spanOf(literal.body).holds(group.Pos()):
-			query.outermostRun = o.startsThroughSubtest(decl, group, sel, literal.body)
+			query.outermostRun = o.outermostRunReaching(decl, group, sel, literal.body)
 		}
 		if unwaited, exits := o.uncovered(literal, query, always); exits && !unwaited {
 			return true
@@ -348,7 +348,7 @@ func (o *owners) subtestHolds(decl *ast.FuncDecl, body *ast.BlockStmt, group *ty
 	return found
 }
 
-func (o *owners) startsThroughSubtest(
+func (o *owners) outermostRunReaching(
 	decl *ast.FuncDecl, group *types.Var, sel *ast.SelectorExpr, body *ast.BlockStmt,
 ) *ast.FuncLit {
 	chain := o.chainBelowHolder(decl, group, sel)

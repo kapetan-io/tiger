@@ -4,8 +4,9 @@
 // subtest, so t.Run returns and its parent goes on without waiting. A start in
 // a deferred or t.Cleanup literal runs after the t.Fatal, so that t.Fatal
 // excuses nothing, even when the t.Fatal sits in a literal the test calls. A
-// t.Fatal on the subtest in a literal that a t.Run or b.Run body calls fails
-// only the subtest, so the parent goes on without waiting. A start in a literal held by
+// t.Fatal on the subtest after a start in a literal that a t.Run or b.Run body
+// calls, or in a t.Run body it runs, fails only the subtest, so the parent goes
+// on without waiting. A start in a literal held by
 // a local runs where the local is called, so a Wait before that call, or a
 // deferred or other indirect call, leaves it unwaited, at any depth of called
 // literals. A start inside a called literal is read as written in place only
@@ -13,8 +14,10 @@
 // in a deferred, t.Cleanup, goroutine or callback literal. A t.Fatal on a
 // parent test is read as ending only the subtest when it runs under b.Run,
 // when the test it fails is a subtest below the body holding the start or,
-// for a start inside a literal a subtest calls, a test variable declared inside
-// the first t.Run body below the group's declaration, or
+// for a start inside a literal a subtest calls or a t.Run body it runs, a test
+// variable declared inside the first t.Run body below the group's declaration,
+// or when a saved t.Run body also runs some other way, such as in a go
+// statement, or
 // when it is reached through a field, a struct that embeds it, a parameter of
 // a literal the subtest calls, or a variable assigned after its declaration or
 // used by address, or when it runs in a goroutine or a t.Cleanup literal, so
@@ -1552,4 +1555,51 @@ func TestSavedNestedSubtestBodyAlsoInGoParentFatalOrWait(t *testing.T) {
 			wg.Wait()
 		}
 	})
+}
+
+// TestDeferredNestedSubtestStartsThenParentFatalOrWait leaks on the t.Fatal
+// path: the deferred y subtest runs after t.Fatal, and nothing waits then.
+func TestDeferredNestedSubtestStartsThenParentFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		defer st.Run("y", func(*testing.T) {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		})
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+// TestDeferredSavedSubtestBodyStartsThenParentFatalOrWait leaks on the
+// t.Fatal path: the deferred t.Run returns to a test that goes on.
+func TestDeferredSavedSubtestBodyStartsThenParentFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	body := func(*testing.T) {
+		func() { wg.Go(work) }() // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}
+	defer t.Run("x", body)
+}
+
+// TestSavedSubtestBodyAlsoCleanupParentFatalOrWait leaks on the t.Fatal path:
+// the t.Cleanup literal also calls body, after the test has failed.
+func TestSavedSubtestBodyAlsoCleanupParentFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	body := func(*testing.T) {
+		func() { wg.Go(work) }() // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}
+	t.Run("x", body)
+	t.Cleanup(func() { body(t) })
 }
