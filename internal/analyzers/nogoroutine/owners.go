@@ -299,8 +299,10 @@ func (o *owners) followStart(
 		called := o.inPlaceCalls(around, calls)
 		if crossing == crossSubtests && len(called) == 0 {
 			called = o.inPlaceCalls(around, subtests)
-			if len(called) > 0 && (outermost == nil || around.literal.Pos() < outermost.Pos()) {
-				outermost = around.literal
+			if len(called) > 0 {
+				if outermost == nil || around.literal.Pos() < outermost.Pos() {
+					outermost = around.literal
+				}
 			}
 		}
 		if len(called) == 0 {
@@ -314,8 +316,6 @@ func (o *owners) followStart(
 	return startChain{runs: runs, outermostRun: outermost}
 }
 
-// testRunBody returns the body argument of a t.Run call: a literal written
-// there or a local holding one.
 func (o *owners) testRunBody(call *ast.CallExpr) ast.Expr {
 	selector, isSelector := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !isSelector || len(call.Args) != 2 || o.calleeName(selector) != "(*testing.T).Run" {
@@ -348,10 +348,6 @@ func (o *owners) subtestHolds(decl *ast.FuncDecl, body *ast.BlockStmt, group *ty
 	return found
 }
 
-// startsThroughSubtest follows the start from the group's holder down through
-// t.Run bodies for a body whose own in-place chain stops at a nested t.Run.
-// It records the calls the start runs at and returns the outermost t.Run body
-// in the chain, or nil when the chain does not reach body through one.
 func (o *owners) startsThroughSubtest(
 	decl *ast.FuncDecl, group *types.Var, sel *ast.SelectorExpr, body *ast.BlockStmt,
 ) *ast.FuncLit {
