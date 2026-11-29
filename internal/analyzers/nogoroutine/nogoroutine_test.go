@@ -95,9 +95,12 @@ import (
 // other followed variables come before it (failure_literal_test.go). The
 // goroutine literal of the same group, and any literal inside it, is not a place to
 // Wait, because a Wait there waits on itself (failure_literal_test.go). A Go
-// inside a literal that runs after the outer Wait or alongside it (a parallel
-// subtest, a saved literal called later that is also handed to another call or
-// holds a TryGo, a deferred or t.Cleanup literal, another group's goroutine), a
+// in a t.Run body after it calls t.Parallel runs after the test that called
+// t.Run returns, so only a Wait inside that body counts, even though a Wait in
+// that test's t.Cleanup would run after it (failure_literal_test.go). A Go
+// inside a literal that runs after the outer Wait or alongside it (a saved
+// literal called later that is also handed to another call or holds a TryGo,
+// a deferred or t.Cleanup literal, another group's goroutine), a
 // t.Fatal that skips the Wait, and a literal
 // inside a function that returns only a non-nil error are documented gaps
 // (knownmiss_literal_test.go), and so

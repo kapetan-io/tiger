@@ -99,7 +99,7 @@ func TestWaitInEnclosingLiteral(t *testing.T) {
 }
 
 // TestParallelSubtestWaits waits in its own literal; compare
-// TestParallelSubtestOnTestGroup in knownmiss_literal_test.go.
+// TestParallelSubtestOnTestGroup in failure_literal_test.go.
 func TestParallelSubtestWaits(t *testing.T) {
 	t.Run("x", func(t *testing.T) {
 		t.Parallel()
@@ -1612,4 +1612,42 @@ func TestErrorBeforeSavedStartDropped(t *testing.T) {
 		wg.Wait()
 		return nil
 	}()
+}
+
+// TestStartBeforeParallelWaitedByTest starts before t.Parallel pauses the
+// subtest, so the Wait after t.Run follows the start.
+func TestStartBeforeParallelWaitedByTest(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		wg.Go(func() {})
+		t.Parallel()
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestWaitsAfterNestedSubtest waits in the parallel subtest
+// after the plain subtest that starts.
+func TestParallelSubtestWaitsAfterNestedSubtest(t *testing.T) {
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		var wg sync.WaitGroup
+		t.Run("y", func(t *testing.T) {
+			wg.Go(func() {})
+		})
+		wg.Wait()
+	})
+}
+
+// TestParallelSubtestWaitsOwnGroupInsideParallel starts and waits inside a
+// parallel subtest nested in another one.
+func TestParallelSubtestWaitsOwnGroupInsideParallel(t *testing.T) {
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		t.Run("y", func(t *testing.T) {
+			t.Parallel()
+			var wg sync.WaitGroup
+			wg.Go(func() {})
+			wg.Wait()
+		})
+	})
 }

@@ -883,8 +883,14 @@ use one. For a group held in a local variable, `Wait` must be reached in the sam
 function. A function literal is a function: a start inside a literal is waited when the
 `Wait` follows it in that literal or in a function around it, whoever calls the literal.
 A start inside a literal that runs after that outer `Wait` or alongside it is not
-caught: a parallel subtest, a deferred or `t.Cleanup` literal, or a goroutine of
-another group. A literal saved in a local and called after the `Wait` is caught when
+caught: a deferred or `t.Cleanup` literal, or a goroutine of another group. A parallel
+subtest is caught. When a `t.Run` body, written as the argument or held by a local,
+calls `t.Parallel` at a point written before the start, on any path, the start counts
+as made after the test that called `t.Run` returns. Only a `Wait` inside that body, or
+in a literal it runs, waits for it. A `Wait` around the `t.Run`, deferred or not, does
+not. Neither does one in that test's `t.Cleanup`, although cleanups run after its
+parallel subtests finish, which makes that case an expected false positive. A start
+written before the `t.Parallel` call is read where it is written. A literal saved in a local and called after the `Wait` is caught when
 every use of the local is a call that runs it in place, as described for `t.Fatal`
 paths below. It is not caught when the local is also handed to another call or copied
 to another local, when the local is declared before the literal is assigned to it, or

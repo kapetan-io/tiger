@@ -207,7 +207,8 @@ func (o *owners) waited(group *types.Var, sel *ast.SelectorExpr) bool {
 	tryGo := sel.Sel.Name == "TryGo"
 	query := flowQuery{group: group, start: sel, anyPath: tryGo}
 	defer delete(o.startCalls, sel)
-	for _, literal := range o.literalsAround(decl, group, sel) {
+	around, paused := o.literalsAround(decl, group, sel)
+	for _, literal := range around {
 		inPlace := o.startsInPlace(sel, literal.body)
 		query.failNowEnds = inPlace &&
 			(o.startWrittenIn(literal.body, sel) || o.subtestHolds(decl, literal.body, group))
@@ -221,7 +222,7 @@ func (o *owners) waited(group *types.Var, sel *ast.SelectorExpr) bool {
 	}
 	query.outermostRun = nil
 	query.failNowEnds = o.startsInPlace(sel, decl.Body)
-	if unwaited, _ := o.uncovered(functionOf(decl), query, always); !unwaited {
+	if unwaited, _ := o.uncovered(functionOf(decl), query, always); !paused && !unwaited {
 		return true
 	}
 	if !group.IsField() && group.Parent() != group.Pkg().Scope() {
@@ -422,7 +423,7 @@ func (o *owners) inPlaceCalls(
 
 func (o *owners) literalsAround(
 	decl *ast.FuncDecl, group *types.Var, sel *ast.SelectorExpr,
-) []function {
+) (around []function, paused bool) {
 	var path []ast.Node
 	ast.Inspect(decl.Body, func(node ast.Node) bool {
 		if node == nil || node.Pos() > sel.Pos() || sel.End() > node.End() {
@@ -431,7 +432,6 @@ func (o *owners) literalsAround(
 		path = append(path, node)
 		return true
 	})
-	var around []function
 	for i, node := range slices.Backward(path) {
 		literal, ok := node.(*ast.FuncLit)
 		if !ok {
@@ -448,9 +448,38 @@ func (o *owners) literalsAround(
 			around = nil
 			continue
 		}
+		if paused {
+			continue
+		}
 		around = append(around, function{decl: decl, typ: literal.Type, body: literal.Body})
+		paused = o.parallelBefore(literal, sel) && o.runAsSubtest(decl, literal)
 	}
-	return around
+	return around, paused
+}
+
+func (o *owners) parallelBefore(literal *ast.FuncLit, sel *ast.SelectorExpr) bool {
+	subtest := o.subtestOf(literal)
+	return o.callsIn(literal.Body, func(call *ast.CallExpr) bool {
+		return call.End() <= sel.Pos() && o.marksParallel(call, subtest, searched{})
+	})
+}
+
+func (o *owners) runAsSubtest(decl *ast.FuncDecl, literal *ast.FuncLit) bool {
+	found := false
+	ast.Inspect(decl.Body, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok || found || len(call.Args) != 2 {
+			return !found
+		}
+		selector, isSelector := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+		if !isSelector || o.calleeName(selector) != "(*testing.T).Run" {
+			return true
+		}
+		body := ast.Unparen(call.Args[1])
+		found = body == literal || slices.Contains(o.valuesAt(body).literals, literal)
+		return !found
+	})
+	return found
 }
 
 func (o *owners) wraps(node ast.Node) bool {

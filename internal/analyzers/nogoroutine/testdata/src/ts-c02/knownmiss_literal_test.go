@@ -17,34 +17,6 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// TestParallelSubtestOnTestGroup leaks the goroutine.
-//
-// known-miss: a parallel subtest runs after its parent returns, so its Go
-// starts after the Wait that follows t.Run (ENG-802).
-func TestParallelSubtestOnTestGroup(t *testing.T) {
-	var wg sync.WaitGroup
-	t.Run("x", func(t *testing.T) {
-		t.Parallel()
-		wg.Go(func() {})
-	})
-	wg.Wait()
-}
-
-// TestParallelSubtestOneLevelDown leaks the goroutine.
-//
-// known-miss: the same parallel subtest, with the group and the Wait in the
-// outer subtest (ENG-802).
-func TestParallelSubtestOneLevelDown(t *testing.T) {
-	t.Run("x", func(t *testing.T) {
-		var wg sync.WaitGroup
-		t.Run("y", func(t *testing.T) {
-			t.Parallel()
-			wg.Go(func() {})
-		})
-		wg.Wait()
-	})
-}
-
 // TestSavedLiteralCalledAfterWaitAndHanded leaks the goroutine.
 //
 // known-miss: the local is also handed to another call, so the check does not
