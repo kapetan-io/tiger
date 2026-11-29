@@ -12,7 +12,8 @@
 // in calls made outside a defer or go statement, at any depth of such literals
 // and in a t.Run or b.Run body that holds the group. A t.Run body that calls
 // t.Fatal on a parent test, directly, in a literal it calls or from a nested
-// t.Run, ends the parent's path too, since t.Run stops its caller then. That
+// t.Run, ends the parent's path too, since t.Run stops its caller then, or the
+// test binary panics when a parallel subtest is in the chain. That
 // holds as well for a start inside a literal a t.Run body calls, for a group
 // declared above that body, when the test failed is declared before the first
 // t.Run body below the group's declaration.

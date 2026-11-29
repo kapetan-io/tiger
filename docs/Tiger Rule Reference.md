@@ -1007,13 +1007,15 @@ or in a nested `t.Run` body. It does not hold for a test reached through a field
 struct that embeds it, for a call in a goroutine or a `t.Cleanup` literal, where the
 parent goes on, or for a call made under `b.Run`, which returns to its caller whatever its
 body failed. The same holds for a start inside a literal that a `t.Run` body
-calls, for a group declared outside that body, when every literal from the function or
-`t.Run` body declaring the group down to the literal holding the start is called where
-it is written, outside a `defer` or `go` statement, or is a `t.Run` body, and the test
-failed is declared before the first such `t.Run` body below the group's declaration. A
-`t.Fatal` on the subtest itself there ends only the subtest, unless it sits in the
-literal that holds the start, and so does a parent's `b.Fatal` under `b.Run`. A start
-inside a `defer` statement never counts this way. A literal called where it is written,
+calls where it is written or through a local, as described below, for a group declared
+outside that body, when every literal from the function or `t.Run` body declaring the
+group down to that `t.Run` body is called where it is written, outside a `defer` or `go`
+statement, or is a `t.Run` body written as the `t.Run` argument, and the test failed is
+declared before the first such `t.Run` body below the group's declaration. A `t.Fatal` on
+the subtest itself there ends only the subtest, and so does a parent's `b.Fatal` under
+`b.Run`, so the path goes on and needs a `Wait`, unless the `t.Fatal` follows the start
+inside the literal that holds it, which ends that literal's path as described above. A
+start inside a `defer` statement never counts this way. A literal called where it is written,
 `defer func() { ... }()` included, or through a local variable that holds it at the call,
 runs on the goroutine of the function that calls it, so a `t.Fatal` in it ends that
 path, and that path needs no `Wait`. This holds only for a start written in place, not
