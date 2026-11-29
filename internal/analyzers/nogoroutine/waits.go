@@ -16,15 +16,16 @@ import (
 )
 
 type flowQuery struct {
-	group       *types.Var
-	start       *ast.SelectorExpr
-	held        *ast.SelectorExpr
-	anyPath     bool
-	noSuccess   bool
-	endless     bool
-	shutdown    bool
-	failNowEnds bool
-	subtests    []*types.Var
+	group        *types.Var
+	start        *ast.SelectorExpr
+	held         *ast.SelectorExpr
+	outermostRun *ast.FuncLit
+	subtests     []*types.Var
+	anyPath      bool
+	noSuccess    bool
+	endless      bool
+	shutdown     bool
+	failNowEnds  bool
 
 	errorReturnsNeedWait bool
 }
@@ -464,7 +465,7 @@ func (o *owners) walk(fn function, state flowState, query flowQuery, always wait
 			state.passed = true
 			state.covered = state.deferredWait
 		}
-		if query.failNowEnds && state.passed && o.failsNow(node) {
+		if state.passed && o.endsPath(node, query) {
 			state.failed = true
 			return state
 		}
@@ -897,10 +898,11 @@ func (o *owners) waitOf(
 		decl: o.index.DeclOf(literal), typ: literal.Type, body: literal.Body, heldAround: &around,
 	}
 	inner := flowQuery{
-		group:       query.group,
-		held:        held,
-		failNowEnds: query.failNowEnds && !run.subtestBody,
-		subtests:    run.within(query.subtests),
+		group:        query.group,
+		held:         held,
+		failNowEnds:  query.failNowEnds && !run.subtestBody,
+		outermostRun: run.outermostRun(query),
+		subtests:     run.within(query.subtests),
 	}
 	if query.start != nil && len(o.startCalls[query.start][literal.Body]) > 0 {
 		inner.start, inner.held = query.start, nil
@@ -919,11 +921,26 @@ func (o *owners) waitOf(
 }
 
 type literalRun struct {
-	literal     *ast.FuncLit
-	saved       *types.Var
-	subtest     *types.Var
-	subtestBody bool
-	parallel    bool
+	literal       *ast.FuncLit
+	saved         *types.Var
+	subtest       *types.Var
+	subtestBody   bool
+	parallel      bool
+	abortsUpChain bool
+}
+
+func (run literalRun) outermostRun(query flowQuery) *ast.FuncLit {
+	switch {
+	case !run.subtestBody:
+		return query.outermostRun
+	case !run.abortsUpChain:
+		return nil
+	case query.outermostRun != nil:
+		return query.outermostRun
+	case query.failNowEnds:
+		return run.literal
+	}
+	return nil
 }
 
 func (o *owners) literalRunBy(
@@ -945,11 +962,12 @@ func (o *owners) literalRunBy(
 		return literalRun{}
 	}
 	return literalRun{
-		literal:     body,
-		saved:       o.savedIn(call.Args[1]),
-		subtest:     o.subtestOf(body),
-		subtestBody: true,
-		parallel:    parallel,
+		literal:       body,
+		saved:         o.savedIn(call.Args[1]),
+		subtest:       o.subtestOf(body),
+		subtestBody:   true,
+		parallel:      parallel,
+		abortsUpChain: o.calleeName(selector) == "(*testing.T).Run",
 	}
 }
 
@@ -1248,17 +1266,63 @@ var failNowCalls = map[string]bool{
 	"(testing.TB).FailNow":      true,
 }
 
-func (o *owners) failsNow(node ast.Node) bool {
+func (o *owners) endsPath(node ast.Node, query flowQuery) bool {
+	test, fails := o.failsNow(node)
+	switch {
+	case !fails:
+		return false
+	case query.failNowEnds:
+		return true
+	case query.outermostRun == nil:
+		return false
+	}
+	ident, named := ast.Unparen(test).(*ast.Ident)
+	if !named {
+		return false
+	}
+	parent := o.index.Object(ident)
+	if parent == nil || !parentTests[types.TypeString(parent.Type(), nil)] ||
+		parent.Pos() >= query.outermostRun.Pos() ||
+		parent.Parent() == nil || !parent.Parent().Contains(query.outermostRun.Pos()) {
+		return false
+	}
+	decl := o.index.DeclOf(query.outermostRun)
+	return decl != nil && !o.assignedAgain(parent, decl) && !o.rebound(parent, decl)
+}
+
+func (o *owners) assignedAgain(local *types.Var, decl *ast.FuncDecl) bool {
+	found := false
+	ast.Inspect(decl.Body, func(node ast.Node) bool {
+		assign, ok := node.(*ast.AssignStmt)
+		if !ok {
+			return !found
+		}
+		for _, target := range assign.Lhs {
+			ident, named := ast.Unparen(target).(*ast.Ident)
+			found = found || named && o.index.Object(ident) == local &&
+				o.pass.TypesInfo.Defs[ident] == nil
+		}
+		return !found
+	})
+	return found
+}
+
+var parentTests = map[string]bool{"*testing.T": true, "testing.TB": true}
+
+func (o *owners) failsNow(node ast.Node) (test ast.Expr, fails bool) {
 	stmt, ok := node.(*ast.ExprStmt)
 	if !ok {
-		return false
+		return nil, false
 	}
 	call, isCall := stmt.X.(*ast.CallExpr)
 	if !isCall {
-		return false
+		return nil, false
 	}
 	selector, isSelector := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-	return isSelector && failNowCalls[o.calleeName(selector)]
+	if !isSelector || !failNowCalls[o.calleeName(selector)] {
+		return nil, false
+	}
+	return selector.X, true
 }
 
 func (o *owners) successExit(fn function, block *cfg.Block) bool {

@@ -996,7 +996,17 @@ fails the test, such as `requireReady(t)`, is a call that returns, so the path g
 past it, and a helper that only fails the test never counts as waiting on a group. A
 `t.Run` or `b.Run` body that holds the `Wait` is read like that helper. A subtest that
 fails returns from `t.Run` to a parent that goes on, so the body waits only when every
-path through it waits, `t.Fatal` paths included. A literal called where it is written,
+path through it waits, `t.Fatal` paths included. A subtest that calls `t.Fatal` on its
+parent test instead is different: `t.Run` then stops the parent as well, and each `t.Run`
+up the chain stops its caller until it reaches the test that failed, or panics the test
+binary when a parallel subtest is in the chain, so that path ends there and needs no
+`Wait`. This holds for a local `*testing.T` or `testing.TB` variable or parameter declared
+before the first `t.Run` body below the body holding the start, never assigned after its
+declaration and never used by address, called in that `t.Run` body, in a literal it calls
+or in a nested `t.Run` body. It does not hold for a test reached through a field or a
+struct that embeds it, for a call in a goroutine or a `t.Cleanup` literal, where the
+parent goes on, or for a call made under `b.Run`, which returns to its caller whatever its
+body failed. A literal called where it is written,
 `defer func() { ... }()` included, or through a local variable that holds it at the call,
 runs on the goroutine of the function that calls it, so a `t.Fatal` in it ends that
 path, and that path needs no `Wait`. This holds only for a start written in place, not

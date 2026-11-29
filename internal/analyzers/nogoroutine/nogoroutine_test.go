@@ -32,7 +32,11 @@ import (
 // (tryGoWaited); a return of a non-nil error is the failure path, so it
 // needs no Wait (startThenOnlyError), and neither does a path ending in
 // t.Fatal, t.Fatalf or t.FailNow, which fails the test, including one in a
-// literal the test calls (compliant_fatal_test.go), but a function that loops
+// literal the test calls or one a t.Run body calls on a parent test, which
+// t.Run then stops too (compliant_fatal_test.go), but not under b.Run or
+// through a field, an embedding struct, a parameter of a literal the subtest
+// calls, or a variable reassigned or used by address (failure_fatal_test.go),
+// but a function that loops
 // forever or returns only a non-nil error counts as a Wait only when one of
 // its returns is reached only after code that may wait on the group, or, when
 // it never returns, when some path may reach such code outside a defer, since
