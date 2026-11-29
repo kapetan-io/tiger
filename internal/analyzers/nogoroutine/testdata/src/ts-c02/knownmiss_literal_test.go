@@ -58,6 +58,31 @@ func TestSavedLiteralCalledAfterWaitAndHanded(t *testing.T) {
 	ignore(run)
 }
 
+// TestSavedLiteralCopiedThenCalledAfterWait leaks the goroutine.
+//
+// known-miss: the local is copied to another local, so the check reads the
+// start where the literal is written, before the Wait (ENG-809).
+func TestSavedLiteralCopiedThenCalledAfterWait(t *testing.T) {
+	var wg sync.WaitGroup
+	run := func() { wg.Go(func() {}) }
+	again := run
+	wg.Wait()
+	again()
+}
+
+// TestDeclaredLiteralAssignedThenCalledAfterWait leaks the goroutine.
+//
+// known-miss: the local is declared before the literal is assigned to it, so
+// the check reads the start where the literal is written, before the Wait
+// (ENG-809).
+func TestDeclaredLiteralAssignedThenCalledAfterWait(t *testing.T) {
+	var wg sync.WaitGroup
+	var run func()
+	run = func() { wg.Go(func() {}) }
+	wg.Wait()
+	run()
+}
+
 // TestSavedTryGoCalledAfterWait leaks the goroutine.
 //
 // known-miss: a TryGo in a saved literal is read where the literal is written,

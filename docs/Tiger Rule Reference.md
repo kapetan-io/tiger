@@ -886,8 +886,9 @@ A start inside a literal that runs after that outer `Wait` or alongside it is no
 caught: a parallel subtest, a deferred or `t.Cleanup` literal, or a goroutine of
 another group. A literal saved in a local and called after the `Wait` is caught when
 every use of the local is a call that runs it in place, as described for `t.Fatal`
-paths below, and is not caught when the local is also handed to another call or the
-start is a `TryGo`. A `t.Skip` between the start and the `Wait`
+paths below. It is not caught when the local is also handed to another call or copied
+to another local, when the local is declared before the literal is assigned to it, or
+when the start is a `TryGo`. A `t.Skip` between the start and the `Wait`
 skips the `Wait`, and is not caught either. A skipped test passes, so its path is a
 success path, but the check reads `t.Skip` as a call that returns and goes on to the
 `Wait`. For a group held in a struct field, it must be reached in an exported method of
@@ -1006,8 +1007,10 @@ inside a literal also counts as written in place when the body holding that lite
 calls it where it is written, or through a local declared in that body that holds only
 that literal and is used only in such calls, none of them inside a `defer` or `go`
 statement or a literal that does not itself count this way. This holds at any depth of
-such literals, and in a `t.Run` or `b.Run` body as for a start written in that body.
-The start then runs at those calls, not where the literal is written, so a `Wait`
+such literals in the function being checked, and in a `t.Run` or `b.Run` body that
+declares the group. In any other literal, such as a deferred, `t.Cleanup`, goroutine or
+callback literal, or a `t.Run` body for a group its parent holds, only a start written
+directly in that literal counts as written in place. The start then runs at those calls, not where the literal is written, so a `Wait`
 before them does not count, in the body or inside a literal that makes one of them. A
 `TryGo` needs a `Wait` on some path, and a path through `t.Fatal` still goes on to it.
 

@@ -208,7 +208,8 @@ func (o *owners) waited(group *types.Var, sel *ast.SelectorExpr) bool {
 	query := flowQuery{group: group, start: sel, anyPath: tryGo}
 	defer delete(o.startCalls, sel)
 	for _, literal := range o.literalsAround(decl, group, sel) {
-		query.failNowEnds = o.startsInPlace(sel, literal.body)
+		query.failNowEnds = o.startsInPlace(sel, literal.body) &&
+			(o.startWrittenIn(literal.body, sel) || o.subtestHolds(decl, literal.body, group))
 		if unwaited, exits := o.uncovered(literal, query, always); exits && !unwaited {
 			return true
 		}
@@ -273,6 +274,30 @@ func (o *owners) startCallsIn(
 	}
 	assert.Ok(i == len(work), "startCallsIn: worklist reached worklist.NodesMax")
 	return runs
+}
+
+func (o *owners) startWrittenIn(body *ast.BlockStmt, sel *ast.SelectorExpr) bool {
+	around, _ := innermostLiteral(body, sel)
+	return around.literal == nil
+}
+
+func (o *owners) subtestHolds(decl *ast.FuncDecl, body *ast.BlockStmt, group *types.Var) bool {
+	if !spanOf(body).holds(group.Pos()) {
+		return false
+	}
+	found := false
+	ast.Inspect(decl.Body, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok || found || len(call.Args) != 2 {
+			return !found
+		}
+		selector, isSelector := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+		literal, isLiteral := ast.Unparen(call.Args[1]).(*ast.FuncLit)
+		found = isSelector && isLiteral && literal.Body == body &&
+			subtestRuns[o.calleeName(selector)]
+		return !found
+	})
+	return found
 }
 
 type literalAround struct {

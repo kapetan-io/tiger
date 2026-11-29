@@ -537,20 +537,3 @@ func TestSavedStartWaitedInsideCalledLiteral(t *testing.T) {
 		wg.Wait()
 	}()
 }
-
-// TestParentGroupStartInSubtestCalledLiteralThenFatal reads the start and the
-// t.Fatal inside the subtest as a start written in the t.Run body, like a
-// t.Fatal after a start in that body, whichever function holds the group.
-func TestParentGroupStartInSubtestCalledLiteralThenFatal(t *testing.T) {
-	var wg sync.WaitGroup
-	t.Run("x", func(t *testing.T) {
-		func() { wg.Go(work) }()
-		func() {
-			if testing.Short() {
-				t.Fatal("short")
-			} else {
-				wg.Wait()
-			}
-		}()
-	})
-}
