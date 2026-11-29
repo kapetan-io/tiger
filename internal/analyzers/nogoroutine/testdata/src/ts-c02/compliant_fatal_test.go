@@ -12,7 +12,9 @@
 // in calls made outside a defer or go statement, at any depth of such literals
 // and in a t.Run or b.Run body that holds the group. A t.Run body that calls
 // t.Fatal on a parent test, directly, in a literal it calls or from a nested
-// t.Run, ends the parent's path too, since t.Run stops its caller then.
+// t.Run, ends the parent's path too, since t.Run stops its caller then. That
+// holds as well for a start inside a literal a t.Run body calls, when the
+// group belongs to a test outside the subtest and that test is the one failed.
 package fixture
 
 import (
@@ -741,4 +743,117 @@ func TestDefersFatalInLiteralOrWait(t *testing.T) {
 		return
 	}
 	wg.Wait()
+}
+
+// TestStartInCalledLiteralParentFatal needs no Wait on the t.Fatal path: the
+// subtest starts the goroutine in a literal it calls, and the t.Fatal on the
+// parent that holds the group stops the parent too.
+func TestStartInCalledLiteralParentFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		func() {
+			wg.Go(work)
+		}()
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+func TestStartTwoLiteralsDownParentFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		func() {
+			func() {
+				wg.Go(work)
+			}()
+		}()
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+func TestStartTwoLiteralsDownParentFatalInLiteral(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		func() {
+			func() {
+				wg.Go(work)
+			}()
+		}()
+		func() {
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		}()
+	})
+}
+
+func TestStartInSavedLiteralParentFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		start := func() { wg.Go(work) }
+		start()
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+// TestNestedStartInCalledLiteralTestFatal needs no Wait on the t.Fatal path:
+// each t.Run up the chain stops its caller until the test holding the group.
+func TestNestedStartInCalledLiteralTestFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("outer", func(outer *testing.T) {
+		outer.Run("inner", func(inner *testing.T) {
+			func() {
+				wg.Go(work)
+			}()
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		})
+	})
+}
+
+func TestStartInCalledLiteralParentFatalInNestedSubtest(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		func() {
+			wg.Go(work)
+		}()
+		st.Run("y", func(*testing.T) {
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		})
+	})
+}
+
+func TestStartInCalledLiteralCopiedParentFatal(t *testing.T) {
+	parent := t
+	var wg sync.WaitGroup
+	t.Run("x", func(*testing.T) {
+		func() {
+			wg.Go(work)
+		}()
+		if testing.Short() {
+			parent.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
 }

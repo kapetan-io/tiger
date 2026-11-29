@@ -1155,3 +1155,56 @@ func TestSubtestGoroutineCallsParentFatalOrWait(t *testing.T) {
 		<-done
 	})
 }
+
+// TestDeferredStartInSubtestParentFatalOrWait leaks on the t.Fatal path: the
+// deferred literal starts the goroutine after the t.Fatal, so the t.Fatal
+// excuses nothing.
+func TestDeferredStartInSubtestParentFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		defer func() {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		}()
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+// BenchmarkStartInCalledLiteralParentFatalOrWait leaks on the b.Fatal path:
+// b.Run returns to the parent even when its body calls the parent's b.Fatal.
+func BenchmarkStartInCalledLiteralParentFatalOrWait(b *testing.B) {
+	var wg sync.WaitGroup
+	b.Run("x", func(sb *testing.B) {
+		func() {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		}()
+		if testing.Short() {
+			b.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+// TestNestedStartInCalledLiteralOuterFatalOrWait leaks on the outer.Fatal
+// path: it stops the inner and outer subtests, but the test holding the group
+// goes on without waiting.
+func TestNestedStartInCalledLiteralOuterFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("outer", func(outer *testing.T) {
+		outer.Run("inner", func(inner *testing.T) {
+			func() {
+				wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+			}()
+			if testing.Short() {
+				outer.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		})
+	})
+}
+

@@ -208,12 +208,18 @@ func (o *owners) waited(group *types.Var, sel *ast.SelectorExpr) bool {
 	query := flowQuery{group: group, start: sel, anyPath: tryGo}
 	defer delete(o.startCalls, sel)
 	for _, literal := range o.literalsAround(decl, group, sel) {
-		query.failNowEnds = o.startsInPlace(sel, literal.body) &&
+		inPlace := o.startsInPlace(sel, literal.body)
+		query.failNowEnds = inPlace &&
 			(o.startWrittenIn(literal.body, sel) || o.subtestHolds(decl, literal.body, group))
+		query.outermostRun = nil
+		if inPlace && !query.failNowEnds {
+			query.outermostRun = o.runStoppingHolder(decl, group, literal.body)
+		}
 		if unwaited, exits := o.uncovered(literal, query, always); exits && !unwaited {
 			return true
 		}
 	}
+	query.outermostRun = nil
 	query.failNowEnds = o.startsInPlace(sel, decl.Body)
 	if unwaited, _ := o.uncovered(functionOf(decl), query, always); !unwaited {
 		return true
@@ -298,6 +304,40 @@ func (o *owners) subtestHolds(decl *ast.FuncDecl, body *ast.BlockStmt, group *ty
 		return !found
 	})
 	return found
+}
+
+func (o *owners) runStoppingHolder(
+	decl *ast.FuncDecl, group *types.Var, body *ast.BlockStmt,
+) *ast.FuncLit {
+	enclosing := enclosingNodes(decl.Body, body.Pos())
+	holder := 0
+	for i, node := range enclosing {
+		if literal, ok := node.(*ast.FuncLit); ok && spanOf(literal).holds(group.Pos()) {
+			holder = i
+		}
+	}
+	var run *ast.FuncLit
+	for i := holder + 1; i < len(enclosing); i++ {
+		literal, ok := enclosing[i].(*ast.FuncLit)
+		if !ok {
+			continue
+		}
+		called := callOfLiteral(enclosing, i, literal)
+		if called.call == nil || deferredOrGo(called) || !o.runsInPlace(called.call, literal) {
+			return nil
+		}
+		selector, isRun := ast.Unparen(called.call.Fun).(*ast.SelectorExpr)
+		if !isRun {
+			continue
+		}
+		if o.calleeName(selector) != "(*testing.T).Run" {
+			return nil
+		}
+		if run == nil {
+			run = literal
+		}
+	}
+	return run
 }
 
 type literalAround struct {

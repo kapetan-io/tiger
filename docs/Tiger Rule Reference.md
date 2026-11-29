@@ -1020,7 +1020,13 @@ statement or a literal that does not itself count this way. This holds at any de
 such literals in the function being checked, and in a `t.Run` or `b.Run` body that
 declares the group. In any other literal, such as a deferred, `t.Cleanup`, goroutine or
 callback literal, or a `t.Run` body for a group its parent holds, only a start written
-directly in that literal counts as written in place. The start then runs at those calls, not where the literal is written, so a `Wait`
+directly in that literal counts as written in place. A `t.Fatal` on a parent test still
+ends the path of a start inside a literal such a `t.Run` body calls this way, since
+`t.Run` stops the parent then as described above, when every literal from the function
+holding the group down to that body is called where it is written or is a `t.Run` body
+that does not call `t.Parallel`, and the test it fails is declared outside the first
+`t.Run` body below the function holding the group. The subtest's own `t.Fatal`, a parent's
+`b.Fatal` under `b.Run`, and a start in a deferred literal still need a `Wait`. The start then runs at those calls, not where the literal is written, so a `Wait`
 before them does not count, in the body or inside a literal that makes one of them. A
 `TryGo` needs a `Wait` on some path, and a path through `t.Fatal` still goes on to it.
 
