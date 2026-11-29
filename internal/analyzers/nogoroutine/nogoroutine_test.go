@@ -101,12 +101,15 @@ import (
 // t.Parallel and on whose t the parallel subtest was started counts
 // (compliant_literal_test.go, failure_literal_test.go). A Wait in that test's
 // t.Cleanup (ENG-1071), a t.Parallel on a branch that returns before the Go,
-// and a parallel subtest run through a slice element are expected false
-// positives (failure_literal_test.go). A Go
+// and a parallel subtest its parent does not start with its own t.Run, such
+// as one through a slice element or a function handed the body, are expected
+// false positives (failure_literal_test.go). A Go
 // inside a literal that runs after the outer Wait or alongside it (a saved
 // literal called later that is also handed to another call or holds a TryGo,
 // a deferred or t.Cleanup literal, another group's goroutine), a loop pass
 // that reaches a Go written before t.Parallel after an earlier pass called it,
+// a t.Parallel the check does not see, such as one in another package's
+// helper or in a literal held by a local,
 // a group in a struct field waited by an exported method before a parallel
 // subtest resumes, a
 // t.Fatal that skips the Wait, and a literal

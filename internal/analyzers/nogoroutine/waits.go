@@ -1120,6 +1120,9 @@ func (o *owners) marksParallel(call *ast.CallExpr, subtest *types.Var, seen sear
 }
 
 func (o *owners) onSubtest(selector *ast.SelectorExpr, subtest *types.Var) bool {
+	if subtest == nil {
+		return false
+	}
 	if o.promoted(selector) {
 		return o.embeds(selector, subtest)
 	}

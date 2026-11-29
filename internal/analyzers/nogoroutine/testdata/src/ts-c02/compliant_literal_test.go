@@ -1776,3 +1776,42 @@ func TestParallelSubtestWaitsInCalledLiteral(t *testing.T) {
 		func() { wg.Wait() }()
 	})
 }
+
+// TestSavedParallelLiteralCalledWithT calls the literal with t, so it runs
+// before the Wait, and its t.Parallel only pauses the test.
+func TestSavedParallelLiteralCalledWithT(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	}
+	start(t)
+	wg.Wait()
+}
+
+// TestSavedParallelLiteralCalledInSubtest calls the literal with the subtest's
+// t and waits after it in the same subtest.
+func TestSavedParallelLiteralCalledInSubtest(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	}
+	t.Run("a", func(t *testing.T) {
+		start(t)
+		wg.Wait()
+	})
+}
+
+// TestParallelOnSliceElementInPlainLiteral calls Parallel on a slice element
+// from a literal with no t of its own, which runs before the Wait.
+func TestParallelOnSliceElementInPlainLiteral(t *testing.T) {
+	var wg sync.WaitGroup
+	tests := []*testing.T{t}
+	start := func() {
+		tests[0].Parallel()
+		wg.Go(func() {})
+	}
+	start()
+	wg.Wait()
+}

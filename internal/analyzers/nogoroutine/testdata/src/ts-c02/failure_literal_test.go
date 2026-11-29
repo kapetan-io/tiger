@@ -15,8 +15,8 @@
 // returns, so no Wait in that test body covers it, nor one around it other
 // than after the t.Run of a subtest that never calls t.Parallel and on whose t
 // the parallel subtest was started. A Wait in that test's t.Cleanup, a
-// t.Parallel on a branch that returns first, and a subtest run through a slice
-// element are expected false positives.
+// t.Parallel on a branch that returns first, and a subtest its parent does not
+// start with its own t.Run are expected false positives.
 package fixture
 
 import (
@@ -2247,9 +2247,9 @@ func TestParallelSubtestThroughHelperLiteralStarts(t *testing.T) {
 
 func runCase(t *testing.T, body func(*testing.T)) { t.Run("y", body) }
 
-// TestParallelSubtestHandedToRunnerStarts leaks: a function runs the body as a
-// subtest of "x", which the check does not follow, so no Wait outside the
-// body counts.
+// TestParallelSubtestHandedToRunnerStarts leaks: runCase runs the body as a
+// parallel subtest of "x", which resumes only after the body of "x" returns,
+// after its Wait.
 func TestParallelSubtestHandedToRunnerStarts(t *testing.T) {
 	t.Run("x", func(st *testing.T) {
 		var wg sync.WaitGroup
@@ -2329,6 +2329,21 @@ func TestParallelOnReturningBranchBeforeStart(t *testing.T) {
 			return
 		}
 		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	})
+	wg.Wait()
+}
+
+// TestHandedParallelSubtestWaitedAfterPlainParent is an expected false
+// positive: "x" never calls t.Parallel, so t.Run("x") returns after the
+// subtest runCase starts, but the check does not follow runCase to that
+// t.Run, so the Wait after t.Run("x") does not count.
+func TestHandedParallelSubtestWaitedAfterPlainParent(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		runCase(st, func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		})
 	})
 	wg.Wait()
 }

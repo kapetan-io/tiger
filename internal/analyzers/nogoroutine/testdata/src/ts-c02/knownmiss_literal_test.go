@@ -4,9 +4,10 @@
 // literal's own unwaited success path, a subtest reaches t.Parallel in a way
 // the check does not see, a called literal's error is dropped in a way the
 // check reads as handling it, a deferred call's argument waits before the
-// start, a loop's later pass reaches a start written before t.Parallel, or a
-// group in a struct field is waited by an exported method that runs before a
-// parallel subtest resumes.
+// start, a loop's later pass reaches a start written before t.Parallel, a
+// literal held by a local calls t.Parallel before the start, or a group in a
+// struct field is waited by an exported method that runs before a parallel
+// subtest resumes.
 package fixture
 
 import (
@@ -490,6 +491,19 @@ func TestParallelThroughOtherPackageStarts(t *testing.T) {
 	var wg sync.WaitGroup
 	t.Run("x", func(t *testing.T) {
 		subtesthelp.Parallel(t)
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestParallelInSavedLiteralBeforeStart leaks: the literal held by mark calls
+// t.Parallel before the start, so "x" resumes after the Wait, but the check
+// reads only a t.Parallel in a literal called where it is written.
+func TestParallelInSavedLiteralBeforeStart(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		mark := func() { t.Parallel() }
+		mark()
 		wg.Go(func() {})
 	})
 	wg.Wait()

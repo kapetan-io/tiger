@@ -477,7 +477,7 @@ func (o *owners) literalsAround(
 			continue
 		}
 		around = append(around, function{decl: decl, typ: literal.Type, body: literal.Body})
-		paused = o.pauseOf(decl, literal, parent, sel)
+		paused = o.pauseOf(decl, literal, sel)
 	}
 	return around, paused.parallel
 }
@@ -500,14 +500,12 @@ func (o *owners) pauseEndsAt(paused pause, decl *ast.FuncDecl, literal *ast.Func
 	return true
 }
 
-func (o *owners) pauseOf(
-	decl *ast.FuncDecl, literal *ast.FuncLit, parent ast.Node, sel *ast.SelectorExpr,
-) pause {
+func (o *owners) pauseOf(decl *ast.FuncDecl, literal *ast.FuncLit, sel *ast.SelectorExpr) pause {
 	if !o.callsParallelBefore(literal, sel) {
 		return pause{}
 	}
 	runs := o.testRunsOf(decl, literal)
-	if len(runs) == 0 && calledWhereWritten(parent, literal) {
+	if len(runs) == 0 && !o.handedOff(decl, literal) {
 		return pause{}
 	}
 	return pause{parallel: true, runs: runs}
@@ -520,9 +518,17 @@ func (o *owners) pauseOfRunner(decl *ast.FuncDecl, literal *ast.FuncLit) pause {
 	return pause{parallel: true, runs: o.testRunsOf(decl, literal)}
 }
 
-func calledWhereWritten(parent ast.Node, literal *ast.FuncLit) bool {
-	call, ok := parent.(*ast.CallExpr)
-	return ok && ast.Unparen(call.Fun) == literal
+func (o *owners) handedOff(decl *ast.FuncDecl, literal *ast.FuncLit) bool {
+	handed := false
+	ast.Inspect(decl.Body, func(node ast.Node) bool {
+		if call, ok := node.(*ast.CallExpr); ok && !handed {
+			handed = slices.ContainsFunc(call.Args, func(arg ast.Expr) bool {
+				return o.mayHold(ast.Unparen(arg), literal)
+			})
+		}
+		return !handed
+	})
+	return handed
 }
 
 func (o *owners) callsParallelBefore(literal *ast.FuncLit, sel *ast.SelectorExpr) bool {
@@ -532,6 +538,9 @@ func (o *owners) callsParallelBefore(literal *ast.FuncLit, sel *ast.SelectorExpr
 		runs = map[*ast.BlockStmt][]span{literal.Body: {{from: end, to: end}}}
 	}
 	subtest := o.subtestOf(literal)
+	if subtest == nil {
+		return false
+	}
 	found := o.callsParallelIn(literal.Body, runs[literal.Body], subtest)
 	ast.Inspect(literal.Body, func(node ast.Node) bool {
 		if inner, ok := node.(*ast.FuncLit); ok && !found {
