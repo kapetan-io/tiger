@@ -70,28 +70,45 @@ func Run(
 	if err != nil {
 		return Report{}, err
 	}
+	deps, err := loadDependencies(root, patterns, loaded)
+	if err != nil {
+		return Report{}, err
+	}
 	scheduled := analyzerOrder(analyzerClosure(analyzers))
+	factPasses := analyzerOrder(analyzerClosure(factExporters(analyzers)))
+	inRun := map[*packages.Package]bool{}
+	for _, pkg := range loaded {
+		inRun[pkg] = true
+	}
 	store := newFactsStore()
 	findings := []Finding{}
-	ordered := packageOrder(loaded)
+	ordered := packageOrder(append(slices.Clone(loaded), deps...))
+	checked := []*packages.Package{}
 	visited := []string{}
 	for _, pkg := range ordered {
-		visited = append(visited, pkg.PkgPath)
+		passes := factPasses
+		if inRun[pkg] {
+			passes = scheduled
+			checked = append(checked, pkg)
+			visited = append(visited, pkg.PkgPath)
+		}
 		run := &packageRun{
 			pkg:       pkg,
 			generated: generatedFiles(pkg),
 			results:   map[*analysis.Analyzer]any{},
 		}
-		for _, pass := range scheduled {
+		for _, pass := range passes {
 			collected, err := runPass(pass, run, store)
 			if err != nil {
 				return Report{}, err
 			}
-			findings = append(findings, collected...)
+			if inRun[pkg] {
+				findings = append(findings, collected...)
+			}
 		}
 	}
 	for _, finisher := range finishers {
-		collected, err := runFinish(finisher, ordered, store)
+		collected, err := runFinish(finisher, checked, store)
 		if err != nil {
 			return Report{}, err
 		}
@@ -120,6 +137,16 @@ func analyzerClosure(requested []*analysis.Analyzer) []*analysis.Analyzer {
 	}
 	assert.Ok(i == len(work), "analyzerClosure: worklist reached worklist.NodesMax")
 	return all
+}
+
+func factExporters(analyzers []*analysis.Analyzer) []*analysis.Analyzer {
+	exporters := []*analysis.Analyzer{}
+	for _, analyzer := range analyzerClosure(analyzers) {
+		if len(analyzer.FactTypes) > 0 {
+			exporters = append(exporters, analyzer)
+		}
+	}
+	return exporters
 }
 
 func analyzerOrder(closure []*analysis.Analyzer) []*analysis.Analyzer {
@@ -222,17 +249,65 @@ func load(root string, patterns []string) ([]*packages.Package, error) {
 		return nil, errors.New("no packages matched")
 	}
 	kept := dedupe(loaded)
+	if err := loadFailures(kept); err != nil {
+		return nil, err
+	}
+	return kept, nil
+}
+
+func loadFailures(loaded []*packages.Package) error {
 	failures := []string{}
-	for _, pkg := range kept {
+	for _, pkg := range loaded {
 		for _, loadErr := range pkg.Errors {
 			failures = append(failures, loadErr.Error())
 		}
 	}
 	if len(failures) > 0 {
 		sort.Strings(failures)
-		return nil, errors.New("packages failed to load:\n" + strings.Join(failures, "\n"))
+		return errors.New("packages failed to load:\n" + strings.Join(failures, "\n"))
 	}
-	return kept, nil
+	return nil
+}
+
+const dependencyMode = packages.NeedName | packages.NeedImports | packages.NeedDeps |
+	packages.NeedModule
+
+func loadDependencies(
+	root string, patterns []string, loaded []*packages.Package,
+) ([]*packages.Package, error) {
+	named := map[string]bool{}
+	for _, pkg := range loaded {
+		named[pkg.PkgPath] = true
+	}
+	listed, err := packages.Load(
+		&packages.Config{Mode: dependencyMode, Dir: root, Tests: true}, patterns...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("listing dependencies: %w", err)
+	}
+	wanted := map[string]bool{}
+	packages.Visit(listed, nil, func(pkg *packages.Package) {
+		if named[pkg.PkgPath] || pkg.Module == nil || !pkg.Module.Main {
+			return
+		}
+		if strings.HasSuffix(pkg.PkgPath, "_test") || strings.HasSuffix(pkg.PkgPath, ".test") {
+			return
+		}
+		wanted[pkg.PkgPath] = true
+	})
+	if len(wanted) == 0 {
+		return nil, nil
+	}
+	deps, err := packages.Load(
+		&packages.Config{Mode: loadMode, Dir: root}, slices.Sorted(maps.Keys(wanted))...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("loading dependencies: %w", err)
+	}
+	if err := loadFailures(deps); err != nil {
+		return nil, err
+	}
+	return deps, nil
 }
 
 func dedupe(loaded []*packages.Package) []*packages.Package {
@@ -338,11 +413,17 @@ func runFinish(
 			err = fmt.Errorf("finish step %s panicked: %v", name, recovered)
 		}
 	}()
+	inRun := map[string]bool{}
+	for _, pkg := range ordered {
+		inRun[pkg.PkgPath] = true
+	}
 	program := &finish.Program{
-		Fset:         ordered[0].Fset,
-		Packages:     make([]finish.Package, 0, len(ordered)),
-		PackageFacts: store.allPackages(finisher.Analyzer)(),
-		ObjectFacts:  store.allSymbols(finisher.Analyzer)(),
+		Fset:     ordered[0].Fset,
+		Packages: make([]finish.Package, 0, len(ordered)),
+		PackageFacts: slices.DeleteFunc(store.allPackages(finisher.Analyzer)(),
+			func(fact analysis.PackageFact) bool { return !inRun[fact.Package.Path()] }),
+		ObjectFacts: slices.DeleteFunc(store.allSymbols(finisher.Analyzer)(),
+			func(fact analysis.ObjectFact) bool { return !inRun[fact.Object.Pkg().Path()] }),
 	}
 	loadedFiles := map[string]bool{}
 	generated := map[string]bool{}

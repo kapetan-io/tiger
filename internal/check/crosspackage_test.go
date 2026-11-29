@@ -89,3 +89,40 @@ func TestCheckPluginSmokeFixtureFiresWholeProgramRules(t *testing.T) {
 		assert.Contains(t, got.stdout, code+":")
 	}
 }
+
+// partialSortFinding is the depfacts fixture's one TS-T02 finding in store:
+// Partial.Compare skips the raw field.
+const partialSortFinding = "store/store.go:16:27: TS-T02: this iterator yields map entries " +
+	"in a different order every run — pass it straight to slices.Sorted, or to " +
+	"slices.SortedFunc with a comparator that compares every field with cmp.Compare — see " +
+	"`tiger pattern sorted-map-output`\n"
+
+// TestCheckDependencyFactsReachPackageAlone covers a fact exported by a
+// dependency the run does not name.
+//
+// Goal: checking store alone accepts oid.OID.Compare as a comparator, because
+// tiger still learns from oid that it compares every field; oid.Partial.Compare,
+// which skips a field, is still flagged; and oid's own TS-T02 finding is not
+// reported, since oid is not in the run.
+func TestCheckDependencyFactsReachPackageAlone(t *testing.T) {
+	got := run(t, "check", "-C", "testdata/fixtures/depfacts", "./store")
+	assert.Equal(t, command.ExitFindings, got.code)
+	assert.Empty(t, got.stderr)
+	assert.Equal(t, partialSortFinding+"tiger: 1 blocking\n", got.stdout)
+}
+
+// TestCheckDependencyFactsMatchWholeRun covers the same fixture with the
+// dependency in the run.
+//
+// Goal: store's findings are the same as when store is checked alone, and
+// oid's own TS-T02 finding is reported now that oid is in the run.
+func TestCheckDependencyFactsMatchWholeRun(t *testing.T) {
+	got := run(t, "check", "-C", "testdata/fixtures/depfacts", "./oid", "./store")
+	assert.Equal(t, command.ExitFindings, got.code)
+	assert.Empty(t, got.stderr)
+	assert.Equal(t, "oid/oid.go:30:2: TS-T02: this loop appends to a slice while ranging "+
+		"over a map, and Go visits map entries in a different order every run, so the slice's "+
+		"order varies — range over slices.Sorted(maps.Keys(m)) instead — see "+
+		"`tiger pattern sorted-map-output`\n"+
+		partialSortFinding+"tiger: 2 blocking\n", got.stdout)
+}
