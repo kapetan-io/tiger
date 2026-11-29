@@ -16,16 +16,16 @@ import (
 )
 
 type flowQuery struct {
-	group        *types.Var
-	start        *ast.SelectorExpr
-	held         *ast.SelectorExpr
-	failNowAbove *ast.FuncLit
-	subtests     []*types.Var
-	anyPath      bool
-	noSuccess    bool
-	endless      bool
-	shutdown     bool
-	failNowEnds  bool
+	group       *types.Var
+	start       *ast.SelectorExpr
+	held        *ast.SelectorExpr
+	parentsOf   *ast.FuncLit
+	subtests    []*types.Var
+	anyPath     bool
+	noSuccess   bool
+	endless     bool
+	shutdown    bool
+	failNowEnds bool
 
 	errorReturnsNeedWait bool
 }
@@ -465,7 +465,7 @@ func (o *owners) walk(fn function, state flowState, query flowQuery, always wait
 			state.passed = true
 			state.covered = state.deferredWait
 		}
-		if state.passed && o.endsTest(node, query) {
+		if state.passed && o.endsPath(node, query) {
 			state.failed = true
 			return state
 		}
@@ -898,11 +898,11 @@ func (o *owners) waitOf(
 		decl: o.index.DeclOf(literal), typ: literal.Type, body: literal.Body, heldAround: &around,
 	}
 	inner := flowQuery{
-		group:        query.group,
-		held:         held,
-		failNowEnds:  query.failNowEnds && !run.subtestBody,
-		failNowAbove: query.failNowAboveIn(run),
-		subtests:     run.within(query.subtests),
+		group:       query.group,
+		held:        held,
+		failNowEnds: query.failNowEnds && !run.subtestBody,
+		parentsOf:   run.parentsOf(query),
+		subtests:    run.within(query.subtests),
 	}
 	if query.start != nil && len(o.startCalls[query.start][literal.Body]) > 0 {
 		inner.start, inner.held = query.start, nil
@@ -921,22 +921,22 @@ func (o *owners) waitOf(
 }
 
 type literalRun struct {
-	literal     *ast.FuncLit
-	saved       *types.Var
-	subtest     *types.Var
-	subtestBody bool
-	parallel    bool
-	stopsCaller bool
+	literal       *ast.FuncLit
+	saved         *types.Var
+	subtest       *types.Var
+	subtestBody   bool
+	parallel      bool
+	abortsUpChain bool
 }
 
-func (query flowQuery) failNowAboveIn(run literalRun) *ast.FuncLit {
+func (run literalRun) parentsOf(query flowQuery) *ast.FuncLit {
 	switch {
 	case !run.subtestBody:
-		return query.failNowAbove
-	case !run.stopsCaller:
+		return query.parentsOf
+	case !run.abortsUpChain:
 		return nil
-	case query.failNowAbove != nil:
-		return query.failNowAbove
+	case query.parentsOf != nil:
+		return query.parentsOf
 	case query.failNowEnds:
 		return run.literal
 	}
@@ -962,12 +962,12 @@ func (o *owners) literalRunBy(
 		return literalRun{}
 	}
 	return literalRun{
-		literal:     body,
-		saved:       o.savedIn(call.Args[1]),
-		subtest:     o.subtestOf(body),
-		subtestBody: true,
-		parallel:    parallel,
-		stopsCaller: o.calleeName(selector) == "(*testing.T).Run",
+		literal:       body,
+		saved:         o.savedIn(call.Args[1]),
+		subtest:       o.subtestOf(body),
+		subtestBody:   true,
+		parallel:      parallel,
+		abortsUpChain: o.calleeName(selector) == "(*testing.T).Run",
 	}
 }
 
@@ -1266,14 +1266,14 @@ var failNowCalls = map[string]bool{
 	"(testing.TB).FailNow":      true,
 }
 
-func (o *owners) endsTest(node ast.Node, query flowQuery) bool {
+func (o *owners) endsPath(node ast.Node, query flowQuery) bool {
 	test, fails := o.failsNow(node)
 	switch {
 	case !fails:
 		return false
 	case query.failNowEnds:
 		return true
-	case query.failNowAbove == nil:
+	case query.parentsOf == nil:
 		return false
 	}
 	ident, named := ast.Unparen(test).(*ast.Ident)
@@ -1281,8 +1281,29 @@ func (o *owners) endsTest(node ast.Node, query flowQuery) bool {
 		return false
 	}
 	parent := o.index.Object(ident)
-	return parent != nil && parent.Pos() < query.failNowAbove.Pos() &&
-		parent.Parent() != nil && parent.Parent().Contains(query.failNowAbove.Pos())
+	if parent == nil || parent.Pos() >= query.parentsOf.Pos() ||
+		parent.Parent() == nil || !parent.Parent().Contains(query.parentsOf.Pos()) {
+		return false
+	}
+	decl := o.index.DeclOf(query.parentsOf)
+	return decl != nil && !o.assignedAgain(parent, decl) && !o.rebound(parent, decl)
+}
+
+func (o *owners) assignedAgain(local *types.Var, decl *ast.FuncDecl) bool {
+	found := false
+	ast.Inspect(decl.Body, func(node ast.Node) bool {
+		assign, ok := node.(*ast.AssignStmt)
+		if !ok {
+			return !found
+		}
+		for _, target := range assign.Lhs {
+			ident, named := ast.Unparen(target).(*ast.Ident)
+			found = found || named && o.index.Object(ident) == local &&
+				o.pass.TypesInfo.Defs[ident] == nil
+		}
+		return !found
+	})
+	return found
 }
 
 func (o *owners) failsNow(node ast.Node) (test ast.Expr, fails bool) {

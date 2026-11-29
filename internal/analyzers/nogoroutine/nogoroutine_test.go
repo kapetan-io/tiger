@@ -33,7 +33,9 @@ import (
 // needs no Wait (startThenOnlyError), and neither does a path ending in
 // t.Fatal, t.Fatalf or t.FailNow, which fails the test, including one in a
 // literal the test calls or one a t.Run body calls on a parent test, which
-// t.Run then stops too (compliant_fatal_test.go), but a function that loops
+// t.Run then stops too (compliant_fatal_test.go), but not under b.Run or
+// through a field, a literal's parameter or a reassigned variable
+// (failure_fatal_test.go), but a function that loops
 // forever or returns only a non-nil error counts as a Wait only when one of
 // its returns is reached only after code that may wait on the group, or, when
 // it never returns, when some path may reach such code outside a defer, since

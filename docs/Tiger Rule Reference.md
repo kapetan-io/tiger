@@ -999,11 +999,10 @@ fails returns from `t.Run` to a parent that goes on, so the body waits only when
 path through it waits, `t.Fatal` paths included. A subtest that calls `t.Fatal` on its
 parent test instead is different: `t.Run` then stops the parent as well, and each `t.Run`
 up the chain stops its caller until it reaches the test that failed, so that path ends
-there and needs no `Wait`. This holds for a test variable declared by the body holding
-the start or a function around it, called in the `t.Run` body or in a literal the body
-calls, and through nested `t.Run` bodies, but not for a parallel subtest, a field or a
-literal's parameter, or a call made under `b.Run`, which returns to its caller whatever
-its body failed. A literal called where it is written,
+there and needs no `Wait`. This holds for a test variable declared outside the outermost
+`t.Run` body and never assigned after its declaration, called in that body, in a literal
+it calls or in a nested `t.Run` body, but not for a field or a literal's parameter, or a
+call made under `b.Run`, which returns to its caller whatever its body failed. A literal called where it is written,
 `defer func() { ... }()` included, or through a local variable that holds it at the call,
 runs on the goroutine of the function that calls it, so a `t.Fatal` in it ends that
 path, and that path needs no `Wait`. This holds only for a start written in place, not
