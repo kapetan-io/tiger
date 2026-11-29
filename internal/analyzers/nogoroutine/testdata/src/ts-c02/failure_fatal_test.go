@@ -13,9 +13,9 @@
 // in a deferred, t.Cleanup, goroutine or callback literal. A t.Fatal on a
 // parent test is read as ending only the subtest when it runs under b.Run,
 // when the test it fails is a subtest below the body holding the start, or
-// when it is reached through a field, a parameter of a literal the body calls
-// or a variable assigned after its declaration, so the holder goes on without
-// waiting.
+// when it is reached through a field, a parameter of a literal the subtest
+// calls, or a variable assigned after its declaration or used by address, so
+// the holder goes on without waiting.
 package fixture
 
 import (
@@ -1035,5 +1035,22 @@ func TestNestedSubtestAssignsMiddleFatalOrWait(t *testing.T) {
 				wg.Wait()
 			}
 		})
+	})
+}
+
+// TestSubtestCallsAddressedParentFatalOrWait leaks on the t.Fatal path: a
+// pointer to the local may set it to the subtest before it fails.
+func TestSubtestCallsAddressedParentFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	parent := t
+	current := &parent
+	t.Run("wait", func(st *testing.T) {
+		*current = st
+		if testing.Short() {
+			parent.Fatal("short")
+		} else {
+			wg.Wait()
+		}
 	})
 }

@@ -999,9 +999,10 @@ fails returns from `t.Run` to a parent that goes on, so the body waits only when
 path through it waits, `t.Fatal` paths included. A subtest that calls `t.Fatal` on its
 parent test instead is different: `t.Run` then stops the parent as well, and each `t.Run`
 up the chain stops its caller until it reaches the test that failed, so that path ends
-there and needs no `Wait`. This holds for a test variable declared outside the outermost
-`t.Run` body, never assigned after its declaration and never used by address, called in
-that body, in a literal it calls or in a nested `t.Run` body. It does not hold for a test
+there and needs no `Wait`. This holds for a local test variable or parameter declared
+before the first `t.Run` body below the body holding the start, never assigned after its
+declaration and never used by address, called in that `t.Run` body, in a literal it calls
+or in a nested `t.Run` body. It does not hold for a test
 reached through a field, or for a call made under `b.Run`, which returns to its caller
 whatever its body failed. A literal called where it is written,
 `defer func() { ... }()` included, or through a local variable that holds it at the call,
