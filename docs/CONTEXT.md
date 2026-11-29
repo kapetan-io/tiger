@@ -212,7 +212,7 @@ finish step)
 
 **Per-package rule**:
 A custom rule decided entirely inside one `go/analysis` pass over one package, reading facts its
-dependencies exported. Every rule before ENG-152.
+dependencies in the main modules exported, whether or not the run names them. Every rule before ENG-152.
 
 **Finish step**:
 The driver's call, once after every package has been visited, to each registered finish
