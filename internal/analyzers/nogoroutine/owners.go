@@ -10,6 +10,7 @@ import (
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/cfg"
 
+	"github.com/kapetan-io/tiger/assert"
 	"github.com/kapetan-io/tiger/internal/analyzers/internal/ownership"
 	"github.com/kapetan-io/tiger/internal/analyzers/internal/stopcase"
 	"github.com/kapetan-io/tiger/internal/worklist"
@@ -32,7 +33,7 @@ type owners struct {
 	outside   map[*types.Var]bool
 	walking   map[*ast.FuncLit]bool
 
-	startCalls map[*ast.SelectorExpr]map[*ast.CallExpr]bool
+	startSites map[*ast.SelectorExpr][]span
 }
 
 type span struct {
@@ -40,6 +41,10 @@ type span struct {
 }
 
 func (s span) holds(pos token.Pos) bool { return s.from <= pos && pos < s.to }
+
+func (s span) inside(node ast.Node) bool { return node.Pos() <= s.from && s.to <= node.End() }
+
+func spanOf(node ast.Node) span { return span{from: node.Pos(), to: node.End()} }
 
 func newOwners(pass *analysis.Pass) *owners {
 	stops := stopcase.New(pass)
@@ -50,7 +55,7 @@ func newOwners(pass *analysis.Pass) *owners {
 		outside:   map[*types.Var]bool{},
 		walking:   map[*ast.FuncLit]bool{},
 
-		startCalls: map[*ast.SelectorExpr]map[*ast.CallExpr]bool{},
+		startSites: map[*ast.SelectorExpr][]span{},
 	}
 	for _, file := range pass.Files {
 		ast.Inspect(file, func(node ast.Node) bool {
@@ -202,17 +207,12 @@ func (o *owners) waited(group *types.Var, sel *ast.SelectorExpr) bool {
 	tryGo := sel.Sel.Name == "TryGo"
 	query := flowQuery{group: group, start: sel, anyPath: tryGo}
 	for _, literal := range o.literalsAround(decl, group, sel) {
-		_, inPlace := startsInPlace(literal.body, sel, nil)
-		query.failNowEnds = !tryGo && inPlace
+		query.failNowEnds = o.runsAt(sel, literal.body)
 		if unwaited, exits := o.uncovered(literal, query, always); exits && !unwaited {
 			return true
 		}
 	}
-	calls, inPlace := startsInPlace(decl.Body, sel, o.calledInPlace(decl.Body))
-	query.failNowEnds = !tryGo && inPlace
-	if query.failNowEnds {
-		o.startCalls[sel] = calls
-	}
+	query.failNowEnds = o.runsAt(sel, decl.Body)
 	if unwaited, _ := o.uncovered(functionOf(decl), query, always); !unwaited {
 		return true
 	}
@@ -227,62 +227,103 @@ func (o *owners) waited(group *types.Var, sel *ast.SelectorExpr) bool {
 	return false
 }
 
-type inPlaceCalls func(*ast.FuncLit) (calls map[*ast.CallExpr]bool, ok bool)
-
-func startsInPlace(
-	body *ast.BlockStmt, sel *ast.SelectorExpr, calledInPlace inPlaceCalls,
-) (map[*ast.CallExpr]bool, bool) {
-	inPlace := true
-	var calls map[*ast.CallExpr]bool
-	ast.Inspect(body, func(node ast.Node) bool {
-		switch found := node.(type) {
-		case *ast.FuncLit, *ast.DeferStmt, *ast.GoStmt:
-			if !covers(node, sel) {
-				return false
-			}
-			literal, isLiteral := found.(*ast.FuncLit)
-			inPlace = isLiteral && calledInPlace != nil
-			if inPlace {
-				calls, inPlace = calledInPlace(literal)
-			}
-			if inPlace {
-				_, inPlace = startsInPlace(literal.Body, sel, nil)
-			}
-			return false
-		}
-		return inPlace
-	})
-	return calls, inPlace
+func (o *owners) runsAt(sel *ast.SelectorExpr, body *ast.BlockStmt) bool {
+	sites := o.sitesIn(body, sel)
+	delete(o.startSites, sel)
+	if len(sites) == 0 || sel.Sel.Name == "TryGo" {
+		return false
+	}
+	o.startSites[sel] = sites
+	return true
 }
 
-func (o *owners) calledInPlace(body *ast.BlockStmt) inPlaceCalls {
+func (o *owners) sitesIn(body *ast.BlockStmt, sel *ast.SelectorExpr) []span {
 	calls := map[ast.Expr]*ast.CallExpr{}
 	ast.Inspect(body, func(node ast.Node) bool {
-		switch found := node.(type) {
-		case *ast.FuncLit, *ast.DeferStmt, *ast.GoStmt:
-			return false
-		case *ast.CallExpr:
-			calls[ast.Unparen(found.Fun)] = found
+		if call, ok := node.(*ast.CallExpr); ok {
+			calls[ast.Unparen(call.Fun)] = call
 		}
 		return true
 	})
-	return func(literal *ast.FuncLit) (map[*ast.CallExpr]bool, bool) {
-		if calls[literal] != nil {
-			return nil, true
+	var sites []span
+	followed := map[*ast.FuncLit]bool{}
+	work := []ast.Node{sel}
+	i := 0
+	for ; i < len(work) && i < worklist.NodesMax; i++ {
+		run, ok := enclosingRun(body, work[i])
+		if !ok {
+			return nil
 		}
-		byName := map[*ast.CallExpr]bool{}
-		direct := true
-		ast.Inspect(body, func(node ast.Node) bool {
-			ident, ok := node.(*ast.Ident)
-			if !ok || o.pass.TypesInfo.Uses[ident] == nil || o.soleDefinition(ident) != literal {
-				return true
-			}
-			byName[calls[ident]] = true
-			direct = direct && calls[ident] != nil
-			return direct
-		})
-		return byName, direct && len(byName) > 0
+		if run.literal == nil {
+			sites = append(sites, spanOf(work[i]))
+			continue
+		}
+		if followed[run.literal] {
+			continue
+		}
+		followed[run.literal] = true
+		called := o.inPlaceCalls(run, calls)
+		if len(called) == 0 {
+			return nil
+		}
+		for _, call := range called {
+			work = append(work, call)
+		}
 	}
+	assert.Ok(i == len(work), "startSites: worklist reached worklist.NodesMax")
+	return sites
+}
+
+type enclosing struct {
+	body    *ast.BlockStmt
+	literal *ast.FuncLit
+}
+
+func enclosingRun(body *ast.BlockStmt, target ast.Node) (enclosing, bool) {
+	run := enclosing{body: body}
+	inPlace := true
+	ast.Inspect(body, func(node ast.Node) bool {
+		if node == nil || node == target || !spanOf(target).inside(node) {
+			return false
+		}
+		switch found := node.(type) {
+		case *ast.DeferStmt, *ast.GoStmt:
+			inPlace = false
+		case *ast.FuncLit:
+			if run.literal != nil {
+				run.body = run.literal.Body
+			}
+			run.literal = found
+		}
+		return inPlace
+	})
+	return run, inPlace
+}
+
+func (o *owners) inPlaceCalls(run enclosing, calls map[ast.Expr]*ast.CallExpr) []*ast.CallExpr {
+	if call := calls[run.literal]; call != nil {
+		return []*ast.CallExpr{call}
+	}
+	var called []*ast.CallExpr
+	direct := true
+	ast.Inspect(run.body, func(node ast.Node) bool {
+		ident, ok := node.(*ast.Ident)
+		if !ok || !direct || o.soleDefinition(ident) != run.literal {
+			return direct
+		}
+		used := o.pass.TypesInfo.Uses[ident]
+		if used == nil {
+			return true
+		}
+		call := calls[ident]
+		direct = call != nil && spanOf(run.body).holds(used.Pos())
+		called = append(called, call)
+		return direct
+	})
+	if !direct {
+		return nil
+	}
+	return called
 }
 
 func (o *owners) literalsAround(

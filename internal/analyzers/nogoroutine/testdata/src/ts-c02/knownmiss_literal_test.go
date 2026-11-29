@@ -13,6 +13,8 @@ import (
 	"subtesthelp"
 	"sync"
 	"testing"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // TestParallelSubtestOnTestGroup leaks the goroutine.
@@ -43,17 +45,28 @@ func TestParallelSubtestOneLevelDown(t *testing.T) {
 	})
 }
 
-// TestSavedLiteralCalledAfterWait leaks the goroutine.
+// TestSavedLiteralCalledAfterWaitAndHanded leaks the goroutine.
 //
-// known-miss: the literal is written before the Wait but called after it
-// (ENG-809).
-func TestSavedLiteralCalledAfterWait(t *testing.T) {
-	t.Run("x", func(t *testing.T) {
-		var wg sync.WaitGroup
-		run := func() { wg.Go(func() {}) }
-		wg.Wait()
-		run()
-	})
+// known-miss: the local is also handed to another call, so the check does not
+// follow it to its calls and reads the start where the literal is written,
+// before the Wait (ENG-809).
+func TestSavedLiteralCalledAfterWaitAndHanded(t *testing.T) {
+	var wg sync.WaitGroup
+	run := func() { wg.Go(func() {}) }
+	wg.Wait()
+	run()
+	ignore(run)
+}
+
+// TestSavedTryGoCalledAfterWait leaks the goroutine.
+//
+// known-miss: a TryGo in a saved literal is read where the literal is written,
+// before the Wait (ENG-809).
+func TestSavedTryGoCalledAfterWait(t *testing.T) {
+	var g errgroup.Group
+	run := func() { g.TryGo(func() error { return nil }) }
+	_ = g.Wait()
+	run()
 }
 
 // TestGoInCleanup leaks the goroutine.

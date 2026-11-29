@@ -791,17 +791,13 @@ func (o *owners) comparedWithNil(cond *ast.BinaryExpr, unchecked literalError) b
 }
 
 func (o *owners) startsAt(node ast.Node, start *ast.SelectorExpr) bool {
-	calls := o.startCalls[start]
-	if len(calls) == 0 {
+	sites := o.startSites[start]
+	if len(sites) == 0 {
 		return covers(node, start)
 	}
-	found := false
-	ast.Inspect(node, func(inner ast.Node) bool {
-		call, isCall := inner.(*ast.CallExpr)
-		found = found || isCall && calls[call]
-		return !found
+	return slices.ContainsFunc(sites, func(site span) bool {
+		return site.inside(node)
 	})
-	return found
 }
 
 func covers(node ast.Node, start *ast.SelectorExpr) bool {

@@ -5,7 +5,8 @@
 // path to the call that has not waited yet, passed to another function, a
 // parallel subtest that no t.Run the function holding the Go calls waits
 // for, or t.Cleanup), or the literal returns an error before its Wait and the
-// caller drops that error or goes on. A Wait on an earlier pass of a loop does
+// caller drops that error or goes on. A saved literal holding the Go and
+// called after the Wait starts after it. A Wait on an earlier pass of a loop does
 // not cover a Go that a later pass starts, and a literal saved on an earlier
 // pass calls the variables it captured then. A variable declared after four
 // followed variables is not followed path by path, so a loop that calls it is
@@ -1883,4 +1884,26 @@ again:
 		first = false
 		goto again
 	}
+}
+
+// TestSavedStartCalledAfterWait leaks: the start runs when start() is called,
+// after the only Wait.
+func TestSavedStartCalledAfterWait(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func() {
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	}
+	wg.Wait()
+	start()
+}
+
+// TestSavedLiteralCalledAfterWait leaks: the literal is written before the
+// Wait but called after it.
+func TestSavedLiteralCalledAfterWait(t *testing.T) {
+	t.Run("x", func(t *testing.T) {
+		var wg sync.WaitGroup
+		run := func() { wg.Go(func() {}) } // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		wg.Wait()
+		run()
+	})
 }
