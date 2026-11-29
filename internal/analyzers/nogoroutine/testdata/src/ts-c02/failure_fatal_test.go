@@ -1409,3 +1409,147 @@ func TestSubtestFatalAfterNestedStartInLiteralOrWait(t *testing.T) {
 		}()
 	})
 }
+
+// TestStartInNestedSubtestThenSubtestFatalOrWait leaks on the st.Fatal path:
+// st.Fatal ends only the x subtest, and its parent goes on.
+func TestStartInNestedSubtestThenSubtestFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		st.Run("y", func(*testing.T) {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		})
+		if testing.Short() {
+			st.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+// BenchmarkStartInNestedSubThenParentFatalOrWait leaks on the b.Fatal path:
+// b.Run returns to its caller whatever its body failed.
+func BenchmarkStartInNestedSubThenParentFatalOrWait(b *testing.B) {
+	var wg sync.WaitGroup
+	b.Run("x", func(sb *testing.B) {
+		sb.Run("y", func(*testing.B) {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		})
+		if testing.Short() {
+			b.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+// TestStartInSavedNestedSubtestThenSubtestFatalOrWait leaks on the st.Fatal
+// path: st.Fatal ends only the x subtest.
+func TestStartInSavedNestedSubtestThenSubtestFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		y := func(*testing.T) { wg.Go(work) } // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		st.Run("y", y)
+		if testing.Short() {
+			st.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+// TestSavedSubtestBodyStartsThenSubtestFatalOrWait leaks on the st.Fatal
+// path: st.Fatal ends only the subtest, and the start is not written directly
+// in the body holding it.
+func TestSavedSubtestBodyStartsThenSubtestFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	body := func(st *testing.T) {
+		func() { wg.Go(work) }() // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		if testing.Short() {
+			st.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}
+	t.Run("x", body)
+}
+
+// BenchmarkSavedSubBodyStartsThenParentFatalOrWait leaks on the b.Fatal path:
+// b.Run returns to its caller whatever its body failed.
+func BenchmarkSavedSubBodyStartsThenParentFatalOrWait(b *testing.B) {
+	var wg sync.WaitGroup
+	body := func(*testing.B) {
+		func() { wg.Go(work) }() // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		if testing.Short() {
+			b.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}
+	b.Run("x", body)
+}
+
+// TestGoSavedSubtestBodyStartsThenParentFatalOrWait leaks on the t.Fatal path:
+// t.Run runs on another goroutine, so the test goes on.
+func TestGoSavedSubtestBodyStartsThenParentFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	body := func(*testing.T) {
+		func() { wg.Go(work) }() // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}
+	go t.Run("x", body) // want `TS-C02: this go statement starts a goroutine nobody owns`
+}
+
+// TestStartTwoSubtestsDownThenMiddleFatalOrWait leaks on the st.Fatal path:
+// st.Fatal stops y and x, but t.Run returns to a test that goes on.
+func TestStartTwoSubtestsDownThenMiddleFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		st.Run("y", func(yt *testing.T) {
+			yt.Run("z", func(*testing.T) {
+				wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+			})
+			if testing.Short() {
+				st.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		})
+	})
+}
+
+// TestSavedNestedSubtestBodyStartsThenMiddleFatalOrWait leaks on the st.Fatal
+// path: st.Fatal stops y and x, but t.Run returns to a test that goes on.
+func TestSavedNestedSubtestBodyStartsThenMiddleFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		body := func(*testing.T) {
+			func() { wg.Go(work) }() // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+			if testing.Short() {
+				st.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		}
+		st.Run("y", body)
+	})
+}
+
+// TestSavedNestedSubtestBodyAlsoInGoParentFatalOrWait leaks: the go statement
+// runs y on another goroutine, so the saved body does not run in place.
+func TestSavedNestedSubtestBodyAlsoInGoParentFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		y := func(*testing.T) { wg.Go(work) } // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		st.Run("y", y)
+		go y(st) // want `TS-C02: this go statement starts a goroutine nobody owns`
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
