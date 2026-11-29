@@ -12,7 +12,9 @@
 // in the test's body or in a t.Run or b.Run body that declares the group, not
 // in a deferred, t.Cleanup, goroutine or callback literal. A t.Fatal on a
 // parent test is read as ending only the subtest when it runs under b.Run,
-// when the test it fails is a subtest below the body holding the start, or
+// when the test it fails is a subtest below the body holding the start or,
+// for a start inside a literal a subtest calls, a subtest declared inside the
+// first t.Run body below the group's declaration, or
 // when it is reached through a field, a struct that embeds it, a parameter of
 // a literal the subtest calls, or a variable assigned after its declaration or
 // used by address, or when it runs in a goroutine or a t.Cleanup literal, so
@@ -1208,3 +1210,167 @@ func TestNestedStartInCalledLiteralOuterFatalOrWait(t *testing.T) {
 	})
 }
 
+// BenchmarkStartTwoLiteralsDownParentFatalOrWait leaks on the b.Fatal path:
+// b.Run returns to the parent, here with the start two literals deep.
+func BenchmarkStartTwoLiteralsDownParentFatalOrWait(b *testing.B) {
+	var wg sync.WaitGroup
+	b.Run("x", func(*testing.B) {
+		func() {
+			func() {
+				wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+			}()
+		}()
+		if testing.Short() {
+			b.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+// BenchmarkStartTwoLiteralsDownParentFatalInLiteralOrWait leaks on the b.Fatal
+// path: b.Run returns to the parent, here with the b.Fatal in another called
+// literal.
+func BenchmarkStartTwoLiteralsDownParentFatalInLiteralOrWait(b *testing.B) {
+	var wg sync.WaitGroup
+	b.Run("x", func(*testing.B) {
+		func() {
+			func() {
+				wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+			}()
+		}()
+		func() {
+			if testing.Short() {
+				b.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		}()
+	})
+}
+
+// BenchmarkStartInSavedLiteralParentFatalOrWait leaks on the b.Fatal path:
+// b.Run returns to the parent, here with the start in a saved literal.
+func BenchmarkStartInSavedLiteralParentFatalOrWait(b *testing.B) {
+	var wg sync.WaitGroup
+	b.Run("x", func(*testing.B) {
+		start := func() { wg.Go(work) } // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		start()
+		if testing.Short() {
+			b.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+// BenchmarkStartInCalledLiteralTBParentFatalOrWait leaks on the tb.Fatal path:
+// the testing.TB local holds the benchmark, and b.Run returns to it.
+func BenchmarkStartInCalledLiteralTBParentFatalOrWait(b *testing.B) {
+	var tb testing.TB = b
+	var wg sync.WaitGroup
+	b.Run("x", func(*testing.B) {
+		func() {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		}()
+		if testing.Short() {
+			tb.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+// TestRunBodyGroupStartInNestedCalledLiteralInnerFatalOrWait leaks on the
+// inner.Fatal path: it ends only the inner subtest, and the outer body holding
+// the group goes on without waiting.
+func TestRunBodyGroupStartInNestedCalledLiteralInnerFatalOrWait(t *testing.T) {
+	t.Run("outer", func(outer *testing.T) {
+		var wg sync.WaitGroup
+		outer.Run("inner", func(inner *testing.T) {
+			func() {
+				wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+			}()
+			if testing.Short() {
+				inner.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		})
+	})
+}
+
+// TestGoroutineStartInCalledLiteralParentFatalOrWait leaks on the t.Fatal
+// path: the t.Fatal stops only the goroutine, and the subtest and its parent
+// go on.
+func TestGoroutineStartInCalledLiteralParentFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(*testing.T) {
+		done := make(chan struct{})
+		go func() { // want `TS-C02: this go statement starts a goroutine nobody owns`
+			defer close(done)
+			func() {
+				wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+			}()
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		}()
+		<-done
+	})
+}
+
+// TestCleanupStartInCalledLiteralParentFatalOrWait leaks on the t.Fatal path:
+// the t.Cleanup literal runs after the subtest body, and the parent goes on.
+func TestCleanupStartInCalledLiteralParentFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		st.Cleanup(func() {
+			func() {
+				wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+			}()
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		})
+	})
+}
+
+// TestStartInCalledLiteralReassignedParentFatalOrWait leaks on the t.Fatal
+// path: the local holds the subtest by the time it fails.
+func TestStartInCalledLiteralReassignedParentFatalOrWait(t *testing.T) {
+	parent := t
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		parent = st
+		func() {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		}()
+		if testing.Short() {
+			parent.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+// TestStartInCalledLiteralShadowedParentFatalOrWait leaks on the t.Fatal path:
+// the t in the body is a local holding the subtest.
+func TestStartInCalledLiteralShadowedParentFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		t := st
+		func() {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		}()
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}

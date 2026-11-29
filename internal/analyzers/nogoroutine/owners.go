@@ -213,7 +213,7 @@ func (o *owners) waited(group *types.Var, sel *ast.SelectorExpr) bool {
 			(o.startWrittenIn(literal.body, sel) || o.subtestHolds(decl, literal.body, group))
 		query.outermostRun = nil
 		if inPlace && !query.failNowEnds {
-			query.outermostRun = o.runStoppingHolder(decl, group, literal.body)
+			query.outermostRun = o.outermostRunBelowHolder(decl, group, literal.body)
 		}
 		if unwaited, exits := o.uncovered(literal, query, always); exits && !unwaited {
 			return true
@@ -306,7 +306,7 @@ func (o *owners) subtestHolds(decl *ast.FuncDecl, body *ast.BlockStmt, group *ty
 	return found
 }
 
-func (o *owners) runStoppingHolder(
+func (o *owners) outermostRunBelowHolder(
 	decl *ast.FuncDecl, group *types.Var, body *ast.BlockStmt,
 ) *ast.FuncLit {
 	enclosing := enclosingNodes(decl.Body, body.Pos())
@@ -323,14 +323,15 @@ func (o *owners) runStoppingHolder(
 			continue
 		}
 		called := callOfLiteral(enclosing, i, literal)
-		if called.call == nil || deferredOrGo(called) || !o.runsInPlace(called.call, literal) {
+		if called.call == nil || deferredOrGo(called) {
 			return nil
 		}
-		selector, isRun := ast.Unparen(called.call.Fun).(*ast.SelectorExpr)
-		if !isRun {
+		if ast.Unparen(called.call.Fun) == literal {
 			continue
 		}
-		if o.calleeName(selector) != "(*testing.T).Run" {
+		selector, isRun := ast.Unparen(called.call.Fun).(*ast.SelectorExpr)
+		if !isRun || len(called.call.Args) != 2 || ast.Unparen(called.call.Args[1]) != literal ||
+			o.calleeName(selector) != "(*testing.T).Run" {
 			return nil
 		}
 		if run == nil {

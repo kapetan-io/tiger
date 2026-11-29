@@ -1006,7 +1006,14 @@ declaration and never used by address, called in that `t.Run` body, in a literal
 or in a nested `t.Run` body. It does not hold for a test reached through a field or a
 struct that embeds it, for a call in a goroutine or a `t.Cleanup` literal, where the
 parent goes on, or for a call made under `b.Run`, which returns to its caller whatever its
-body failed. A literal called where it is written,
+body failed. The same holds for a start inside a literal that a `t.Run` body
+calls, for a group declared outside that body, when every literal from the function or
+`t.Run` body declaring the group down to the literal holding the start is called where
+it is written, outside a `defer` or `go` statement, or is a `t.Run` body, and the test
+failed is declared before the first such `t.Run` body below the group's declaration. A
+`t.Fatal` on the subtest itself there ends only the subtest, unless it sits in the
+literal that holds the start, and so does a parent's `b.Fatal` under `b.Run`. A start
+inside a `defer` statement never counts this way. A literal called where it is written,
 `defer func() { ... }()` included, or through a local variable that holds it at the call,
 runs on the goroutine of the function that calls it, so a `t.Fatal` in it ends that
 path, and that path needs no `Wait`. This holds only for a start written in place, not
@@ -1020,13 +1027,7 @@ statement or a literal that does not itself count this way. This holds at any de
 such literals in the function being checked, and in a `t.Run` or `b.Run` body that
 declares the group. In any other literal, such as a deferred, `t.Cleanup`, goroutine or
 callback literal, or a `t.Run` body for a group its parent holds, only a start written
-directly in that literal counts as written in place. A `t.Fatal` on a parent test still
-ends the path of a start inside a literal such a `t.Run` body calls this way, since
-`t.Run` stops the parent then as described above, when every literal from the function
-holding the group down to that body is called where it is written or is a `t.Run` body
-that does not call `t.Parallel`, and the test it fails is declared outside the first
-`t.Run` body below the function holding the group. The subtest's own `t.Fatal`, a parent's
-`b.Fatal` under `b.Run`, and a start in a deferred literal still need a `Wait`. The start then runs at those calls, not where the literal is written, so a `Wait`
+directly in that literal counts as written in place. The start then runs at those calls, not where the literal is written, so a `Wait`
 before them does not count, in the body or inside a literal that makes one of them. A
 `TryGo` needs a `Wait` on some path, and a path through `t.Fatal` still goes on to it.
 

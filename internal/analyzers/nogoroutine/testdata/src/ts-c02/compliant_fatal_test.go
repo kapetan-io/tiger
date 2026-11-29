@@ -13,8 +13,9 @@
 // and in a t.Run or b.Run body that holds the group. A t.Run body that calls
 // t.Fatal on a parent test, directly, in a literal it calls or from a nested
 // t.Run, ends the parent's path too, since t.Run stops its caller then. That
-// holds as well for a start inside a literal a t.Run body calls, when the
-// group belongs to a test outside the subtest and that test is the one failed.
+// holds as well for a start inside a literal a t.Run body calls, for a group
+// declared above that body, when the test failed is declared before the first
+// t.Run body below the group's declaration.
 package fixture
 
 import (
@@ -855,5 +856,112 @@ func TestStartInCalledLiteralCopiedParentFatal(t *testing.T) {
 		} else {
 			wg.Wait()
 		}
+	})
+}
+
+// TestStartInCalledLiteralTBParentFatal needs no Wait on the t.Fatal path: the
+// testing.TB local holds the test that holds the group.
+func TestStartInCalledLiteralTBParentFatal(t *testing.T) {
+	var tb testing.TB = t
+	var wg sync.WaitGroup
+	t.Run("x", func(*testing.T) {
+		func() {
+			wg.Go(work)
+		}()
+		if testing.Short() {
+			tb.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+// TestRunBodyGroupStartInNestedCalledLiteralHolderFatal needs no Wait on the
+// outer.Fatal path: outer.Run stops the outer body, which holds the group.
+func TestRunBodyGroupStartInNestedCalledLiteralHolderFatal(t *testing.T) {
+	t.Run("outer", func(outer *testing.T) {
+		var wg sync.WaitGroup
+		outer.Run("inner", func(*testing.T) {
+			func() {
+				wg.Go(work)
+			}()
+			if testing.Short() {
+				outer.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		})
+	})
+}
+
+// TestRunBodyGroupStartInNestedCalledLiteralTestFatal needs no Wait on the
+// t.Fatal path: each t.Run up the chain stops its caller, the outer body
+// holding the group included.
+func TestRunBodyGroupStartInNestedCalledLiteralTestFatal(t *testing.T) {
+	t.Run("outer", func(outer *testing.T) {
+		var wg sync.WaitGroup
+		outer.Run("inner", func(*testing.T) {
+			func() {
+				wg.Go(work)
+			}()
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		})
+	})
+}
+
+// TestRunBodyGroupStartInCalledLiteralUnderTestRunFatal needs no Wait on the
+// t.Fatal path: the inner subtest's parent is the test, which failed, so the
+// t.Run in the outer body stops the outer body too.
+func TestRunBodyGroupStartInCalledLiteralUnderTestRunFatal(t *testing.T) {
+	t.Run("outer", func(*testing.T) {
+		var wg sync.WaitGroup
+		t.Run("inner", func(*testing.T) {
+			func() {
+				wg.Go(work)
+			}()
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		})
+	})
+}
+
+// TestParallelStartInCalledLiteralParentFatal needs no Wait on the t.Fatal
+// path: a parallel subtest that fails its parent panics the test binary.
+func TestParallelStartInCalledLiteralParentFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		st.Parallel()
+		func() {
+			wg.Go(work)
+		}()
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+func TestStartUnderParallelSubtestParentFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("outer", func(outer *testing.T) {
+		outer.Parallel()
+		outer.Run("inner", func(*testing.T) {
+			func() {
+				wg.Go(work)
+			}()
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		})
 	})
 }
