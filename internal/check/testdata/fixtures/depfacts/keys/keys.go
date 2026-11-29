@@ -1,4 +1,5 @@
-// Package keys holds lookup keys whose fields only their own method reads.
+// Package keys holds lookup keys whose fields only their own method reads; only
+// lookup's tests import it, and Loose's method skips a field.
 package keys
 
 import "cmp"

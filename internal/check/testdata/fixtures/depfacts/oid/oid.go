@@ -1,5 +1,6 @@
 // Package oid holds identifiers whose fields only their own methods can read,
-// so another package can sort them completely only through those methods.
+// so another package can sort them completely only through those methods, and
+// Formats draws a finding of its own when oid is in the run.
 package oid
 
 import (

@@ -79,10 +79,11 @@ func Run(
 		return Report{}, err
 	}
 	scheduled := analyzerOrder(analyzerClosure(analyzers))
-	factPasses := analyzerOrder(analyzerClosure(factExporters(analyzers)))
+	factPasses := analyzerOrder(analyzerClosure(factExporters(scheduled)))
 	store := newFactsStore()
 	findings := []Finding{}
 	checked := []*packages.Package{}
+	visited := []string{}
 	for _, pkg := range packageOrder(append(loaded, deps...)) {
 		if !named[pkg.PkgPath] {
 			if _, err := analyze(pkg, factPasses, store); err != nil {
@@ -96,6 +97,7 @@ func Run(
 		}
 		findings = append(findings, collected...)
 		checked = append(checked, pkg)
+		visited = append(visited, pkg.PkgPath)
 	}
 	for _, finisher := range finishers {
 		collected, err := runFinish(finisher, checked, named, store)
@@ -103,10 +105,6 @@ func Run(
 			return Report{}, err
 		}
 		findings = append(findings, collected...)
-	}
-	visited := make([]string, 0, len(checked))
-	for _, pkg := range checked {
-		visited = append(visited, pkg.PkgPath)
 	}
 	relativize(findings, root)
 	sort.Slice(findings, func(i, j int) bool {
@@ -152,9 +150,9 @@ func analyzerClosure(requested []*analysis.Analyzer) []*analysis.Analyzer {
 	return all
 }
 
-func factExporters(analyzers []*analysis.Analyzer) []*analysis.Analyzer {
+func factExporters(closure []*analysis.Analyzer) []*analysis.Analyzer {
 	exporters := []*analysis.Analyzer{}
-	for _, analyzer := range analyzerClosure(analyzers) {
+	for _, analyzer := range closure {
 		if len(analyzer.FactTypes) > 0 {
 			exporters = append(exporters, analyzer)
 		}
@@ -199,15 +197,7 @@ func packageOrder(loaded []*packages.Package) []*packages.Package {
 		imports := byID[id].Imports
 		deps := []string{}
 		for _, path := range slices.Sorted(maps.Keys(imports)) {
-			imported := imports[path]
-			target := imported.ID
-			if _, inSet := byID[target]; !inSet {
-				target, _, _ = strings.Cut(target, " [")
-			}
-			if _, inSet := byID[target]; !inSet {
-				target = variantOf[target]
-			}
-			if _, inSet := byID[target]; inSet {
+			if target, inSet := loadedImport(imports[path].ID, byID, variantOf); inSet {
 				deps = append(deps, target)
 			}
 		}
@@ -218,6 +208,20 @@ func packageOrder(loaded []*packages.Package) []*packages.Package {
 		ordered = append(ordered, byID[id])
 	}
 	return ordered
+}
+
+func loadedImport(
+	id string, byID map[string]*packages.Package, variantOf map[string]string,
+) (string, bool) {
+	if _, inSet := byID[id]; inSet {
+		return id, true
+	}
+	plain, _, _ := strings.Cut(id, " [")
+	if _, inSet := byID[plain]; inSet {
+		return plain, true
+	}
+	variant, inSet := variantOf[plain]
+	return variant, inSet
 }
 
 func topological(keys []string, depsOf func(string) []string) []string {
@@ -299,10 +303,8 @@ func loadModuleDependencies(
 	}
 	wanted := map[string]bool{}
 	packages.Visit(listed, nil, func(pkg *packages.Package) {
-		if named[pkg.PkgPath] || pkg.Module == nil || !pkg.Module.Main {
-			return
-		}
-		if testOnly(pkg) {
+		testMain := strings.HasSuffix(pkg.ID, ".test")
+		if named[pkg.PkgPath] || testMain || pkg.Module == nil || !pkg.Module.Main {
 			return
 		}
 		wanted[pkg.PkgPath] = true
@@ -320,12 +322,6 @@ func loadModuleDependencies(
 		return nil, err
 	}
 	return deps, nil
-}
-
-func testOnly(pkg *packages.Package) bool {
-	externalTest := pkg.ForTest != "" && pkg.PkgPath == pkg.ForTest+"_test"
-	testMain := pkg.Name == "main" && strings.HasSuffix(pkg.ID, ".test")
-	return externalTest || testMain
 }
 
 func dedupe(loaded []*packages.Package) []*packages.Package {

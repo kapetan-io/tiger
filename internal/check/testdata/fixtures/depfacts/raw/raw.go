@@ -1,5 +1,5 @@
-// Package raw holds the bytes under an identifier, comparable only through
-// their own method.
+// Package raw holds a value comparable only through its own method, and its
+// internal test file draws a finding only when raw is in the run.
 package raw
 
 import "cmp"

@@ -120,7 +120,7 @@ func TestCheckDependencyFactsMatchWholeRun(t *testing.T) {
 	got := run(t, "check", "-C", "testdata/fixtures/depfacts", "./oid", "./store")
 	assert.Equal(t, command.ExitFindings, got.code)
 	assert.Empty(t, got.stderr)
-	assert.Equal(t, "oid/oid.go:30:2: TS-T02: this loop appends to a slice while ranging "+
+	assert.Equal(t, "oid/oid.go:31:2: TS-T02: this loop appends to a slice while ranging "+
 		"over a map, and Go visits map entries in a different order every run, so the slice's "+
 		"order varies — range over slices.Sorted(maps.Keys(m)) instead — see "+
 		"`tiger pattern sorted-map-output`\n"+
@@ -249,8 +249,11 @@ const spinLimitFinding = "tuner/tuner.go:9:25: TS-S02: this value reaches a loop
 // loop limit unbounded, the same finding the run naming spin reports, since
 // tiger learns from spin that Spin's limit parameter bounds a loop.
 func TestCheckDependencyLoopLimitReachesPackageAlone(t *testing.T) {
-	got := run(t, "check", "-C", "testdata/fixtures/depfacts", "./tuner")
-	assert.Equal(t, command.ExitFindings, got.code)
-	assert.Empty(t, got.stderr)
-	assert.Equal(t, spinLimitFinding+"tiger: 1 blocking\n", got.stdout)
+	alone := run(t, "check", "-C", "testdata/fixtures/depfacts", "./tuner")
+	assert.Equal(t, command.ExitFindings, alone.code)
+	assert.Empty(t, alone.stderr)
+	assert.Equal(t, spinLimitFinding+"tiger: 1 blocking\n", alone.stdout)
+
+	whole := run(t, "check", "-C", "testdata/fixtures/depfacts", "./tuner", "./spin")
+	assert.Equal(t, alone, whole)
 }
