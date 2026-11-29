@@ -8,8 +8,9 @@
 // it is written or through a local variable runs on its caller's goroutine, so
 // a t.Fatal in it ends the caller's path as one written in place would. A
 // start inside such a literal counts as a start written in place when the
-// test calls it where it is written, or through a local used only in calls
-// made outside a defer, go statement or other literal.
+// body holding it calls it where it is written, or through a local used only
+// in calls made outside a defer or go statement, at any depth of such literals
+// and in a t.Run or b.Run body that holds the group.
 package fixture
 
 import (
@@ -388,5 +389,151 @@ func TestErrgroupStartInCalledLiteralThenFatal(t *testing.T) {
 		} else {
 			_ = g.Wait()
 		}
+	}()
+}
+
+func TestStartInNestedCalledLiteralThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	func() {
+		func() {
+			wg.Go(work)
+		}()
+	}()
+	func() {
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+// TestSubtestStartInCalledLiteralThenFatal holds the group in the subtest, so
+// the t.Fatal ends the subtest's own path.
+func TestSubtestStartInCalledLiteralThenFatal(t *testing.T) {
+	t.Run("x", func(t *testing.T) {
+		var wg sync.WaitGroup
+		func() {
+			wg.Go(work)
+		}()
+		func() {
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		}()
+	})
+}
+
+func TestSavedStartCalledInsideCalledLiteralThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func() {
+		wg.Go(work)
+	}
+	func() { start() }()
+	func() {
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+func BenchmarkSubStartInCalledLiteralThenFatal(b *testing.B) {
+	b.Run("x", func(b *testing.B) {
+		var wg sync.WaitGroup
+		func() {
+			wg.Go(work)
+		}()
+		func() {
+			if testing.Short() {
+				b.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		}()
+	})
+}
+
+func TestStartThreeCalledLiteralsDownThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	func() {
+		func() {
+			func() {
+				wg.Go(work)
+			}()
+		}()
+	}()
+	func() {
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+// TestNestedSavedStartCalledInPlaceThenFatal saves the start in a local
+// declared inside the called literal and only calls it there.
+func TestNestedSavedStartCalledInPlaceThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	func() {
+		start := func() {
+			wg.Go(work)
+		}
+		start()
+	}()
+	func() {
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+func TestSubtestStartInNestedCalledLiteralThenFatal(t *testing.T) {
+	t.Run("x", func(t *testing.T) {
+		var wg sync.WaitGroup
+		func() {
+			func() {
+				wg.Go(work)
+			}()
+		}()
+		func() {
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		}()
+	})
+}
+
+func TestSavedStartCalledThenWaitedInsideCalledLiteral(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func() {
+		wg.Go(work)
+	}
+	func() {
+		start()
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+func TestSavedStartWaitedInsideCalledLiteral(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func() {
+		wg.Go(work)
+	}
+	func() {
+		start()
+		wg.Wait()
 	}()
 }

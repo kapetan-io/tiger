@@ -883,8 +883,12 @@ use one. For a group held in a local variable, `Wait` must be reached in the sam
 function. A function literal is a function: a start inside a literal is waited when the
 `Wait` follows it in that literal or in a function around it, whoever calls the literal.
 A start inside a literal that runs after that outer `Wait` or alongside it is not
-caught: a parallel subtest, a literal saved and called later, a deferred or `t.Cleanup`
-literal, or a goroutine of another group. A `t.Skip` between the start and the `Wait`
+caught: a parallel subtest, a deferred or `t.Cleanup` literal, or a goroutine of
+another group. A literal saved in a local and called after the `Wait` is caught when
+every use of the local is a call that runs it in place, as described for `t.Fatal`
+paths below. It is not caught when the local is also handed to another call or copied
+to another local, when the local is declared before the literal is assigned to it, or
+when the start is a `TryGo`. A `t.Skip` between the start and the `Wait`
 skips the `Wait`, and is not caught either. A skipped test passes, so its path is a
 success path, but the check reads `t.Skip` as a call that returns and goes on to the
 `Wait`. For a group held in a struct field, it must be reached in an exported method of
@@ -999,15 +1003,16 @@ path, and that path needs no `Wait`. This holds only for a start written in plac
 inside a literal, `defer` or `go` statement of its own, in the body that makes the call
 or in a body that reaches the call through literals it calls this way. It does not hold
 when a `t.Run` or `b.Run` body makes the call for a start outside that body. A start
-inside a literal also counts as written in place when the function being checked calls
-that literal where it is written, or through a local that holds only that literal and is
-used only in such calls, none of them inside a `defer`, `go` statement or another
-literal. The start then runs at those calls, not where the literal is written, so a
-`Wait` before them does not count. This reaches one literal deep and only in the
-function being checked, so a start two literals deep, in a saved literal called only
-inside another literal, or inside a literal that a `t.Run` or `b.Run` body calls, is
-still reported. This is a known false positive (ENG-1060). A `TryGo`
-needs a `Wait` on some path, and a path through `t.Fatal` still goes on to it.
+inside a literal also counts as written in place when the body holding that literal
+calls it where it is written, or through a local declared in that body that holds only
+that literal and is used only in such calls, none of them inside a `defer` or `go`
+statement or a literal that does not itself count this way. This holds at any depth of
+such literals in the function being checked, and in a `t.Run` or `b.Run` body that
+declares the group. In any other literal, such as a deferred, `t.Cleanup`, goroutine or
+callback literal, or a `t.Run` body for a group its parent holds, only a start written
+directly in that literal counts as written in place. The start then runs at those calls, not where the literal is written, so a `Wait`
+before them does not count, in the body or inside a literal that makes one of them. A
+`TryGo` needs a `Wait` on some path, and a path through `t.Fatal` still goes on to it.
 
 A function that loops forever or returns only a non-nil error has no success path to
 check, so it is judged by the paths it has. If it returns at all, it counts as a `Wait`
