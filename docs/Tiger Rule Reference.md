@@ -1006,9 +1006,9 @@ inside a literal also counts as written in place when the body holding that lite
 calls it where it is written, or through a local declared in that body that holds only
 that literal and is used only in such calls, none of them inside a `defer` or `go`
 statement or a literal that does not itself count this way. This holds at any depth of
-such literals, and in a `t.Run` or `b.Run` body for a group that body holds. The start
-then runs at those calls, not where the literal is written, so a `Wait` before them
-does not count. A `TryGo`
+such literals, and in a `t.Run` or `b.Run` body as for a start written in that body.
+The start then runs at those calls, not where the literal is written, so a `Wait`
+before them does not count, in the body or inside a literal that makes one of them. A `TryGo`
 needs a `Wait` on some path, and a path through `t.Fatal` still goes on to it.
 
 A function that loops forever or returns only a non-nil error has no success path to

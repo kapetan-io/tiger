@@ -1907,3 +1907,65 @@ func TestSavedLiteralCalledAfterWait(t *testing.T) {
 		run()
 	})
 }
+
+// TestCalledStartAfterWaitInsideCalledLiteral leaks: inside the called
+// literal, the inner literal holding the start runs after the only Wait.
+func TestCalledStartAfterWaitInsideCalledLiteral(t *testing.T) {
+	var wg sync.WaitGroup
+	func() {
+		wg.Wait()
+		func() {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		}()
+	}()
+}
+
+// TestNestedCalledStartAfterWait leaks: the start two called literals down
+// runs after the only Wait.
+func TestNestedCalledStartAfterWait(t *testing.T) {
+	var wg sync.WaitGroup
+	wg.Wait()
+	func() {
+		func() {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		}()
+	}()
+}
+
+// TestSavedStartCalledAfterWaitInsideCalledLiteral leaks: the saved literal is
+// called inside a called literal, after that literal's only Wait.
+func TestSavedStartCalledAfterWaitInsideCalledLiteral(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func() {
+		wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	}
+	func() {
+		wg.Wait()
+		start()
+	}()
+}
+
+// TestSavedStartCalledInsideCalledLiteralAfterWait leaks: the called literal
+// that calls the saved literal runs after the only Wait.
+func TestSavedStartCalledInsideCalledLiteralAfterWait(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func() {
+		wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	}
+	wg.Wait()
+	func() { start() }()
+}
+
+// TestSubtestCalledStartAfterWaitInsideCalledLiteral leaks: in the subtest,
+// the inner literal holding the start runs after the only Wait.
+func TestSubtestCalledStartAfterWaitInsideCalledLiteral(t *testing.T) {
+	t.Run("x", func(t *testing.T) {
+		var wg sync.WaitGroup
+		func() {
+			wg.Wait()
+			func() {
+				wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+			}()
+		}()
+	})
+}

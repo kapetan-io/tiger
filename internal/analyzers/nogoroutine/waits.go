@@ -460,7 +460,7 @@ func (o *owners) walk(fn function, state flowState, query flowQuery, always wait
 		if query.shutdown && state.passed && o.givesUp(node.Pos(), query.start) {
 			state.covered = true
 		}
-		if query.start != nil && o.startsAt(node, query.start) {
+		if query.start != nil && o.startsAt(node, fn.body, query.start) {
 			state.passed = true
 			state.covered = state.deferredWait
 		}
@@ -790,12 +790,12 @@ func (o *owners) comparedWithNil(cond *ast.BinaryExpr, unchecked literalError) b
 	return compared != nil && (compared == unchecked.bound || compared == unchecked.alias)
 }
 
-func (o *owners) startsAt(node ast.Node, start *ast.SelectorExpr) bool {
-	sites := o.startSites[start]
-	if len(sites) == 0 {
+func (o *owners) startsAt(node ast.Node, body *ast.BlockStmt, start *ast.SelectorExpr) bool {
+	calls, inPlace := o.startCalls[start]
+	if !inPlace {
 		return covers(node, start)
 	}
-	return slices.ContainsFunc(sites, func(site span) bool {
+	return slices.ContainsFunc(calls[body], func(site span) bool {
 		return site.inside(node)
 	})
 }
@@ -901,6 +901,9 @@ func (o *owners) waitOf(
 		held:        held,
 		failNowEnds: query.failNowEnds && !run.subtestBody,
 		subtests:    run.within(query.subtests),
+	}
+	if query.start != nil && len(o.startCalls[query.start][literal.Body]) > 0 {
+		inner.start, inner.held = query.start, nil
 	}
 	if unwaited, _ := o.uncovered(fn, inner, always); unwaited {
 		return givesNoWait

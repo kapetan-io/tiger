@@ -33,7 +33,7 @@ type owners struct {
 	outside   map[*types.Var]bool
 	walking   map[*ast.FuncLit]bool
 
-	startSites map[*ast.SelectorExpr][]span
+	startCalls map[*ast.SelectorExpr]map[*ast.BlockStmt][]span
 }
 
 type span struct {
@@ -55,7 +55,7 @@ func newOwners(pass *analysis.Pass) *owners {
 		outside:   map[*types.Var]bool{},
 		walking:   map[*ast.FuncLit]bool{},
 
-		startSites: map[*ast.SelectorExpr][]span{},
+		startCalls: map[*ast.SelectorExpr]map[*ast.BlockStmt][]span{},
 	}
 	for _, file := range pass.Files {
 		ast.Inspect(file, func(node ast.Node) bool {
@@ -206,13 +206,14 @@ func (o *owners) waited(group *types.Var, sel *ast.SelectorExpr) bool {
 	always := o.summary(group)
 	tryGo := sel.Sel.Name == "TryGo"
 	query := flowQuery{group: group, start: sel, anyPath: tryGo}
+	defer delete(o.startCalls, sel)
 	for _, literal := range o.literalsAround(decl, group, sel) {
-		query.failNowEnds = o.runsAt(sel, literal.body)
+		query.failNowEnds = o.startsInPlace(sel, literal.body)
 		if unwaited, exits := o.uncovered(literal, query, always); exits && !unwaited {
 			return true
 		}
 	}
-	query.failNowEnds = o.runsAt(sel, decl.Body)
+	query.failNowEnds = o.startsInPlace(sel, decl.Body)
 	if unwaited, _ := o.uncovered(functionOf(decl), query, always); !unwaited {
 		return true
 	}
@@ -227,17 +228,20 @@ func (o *owners) waited(group *types.Var, sel *ast.SelectorExpr) bool {
 	return false
 }
 
-func (o *owners) runsAt(sel *ast.SelectorExpr, body *ast.BlockStmt) bool {
-	sites := o.sitesIn(body, sel)
-	delete(o.startSites, sel)
-	if len(sites) == 0 || sel.Sel.Name == "TryGo" {
+func (o *owners) startsInPlace(sel *ast.SelectorExpr, body *ast.BlockStmt) bool {
+	calls := o.startCallsIn(body, sel)
+	delete(o.startCalls, sel)
+	if len(calls[body]) == 0 || sel.Sel.Name == "TryGo" {
 		return false
 	}
-	o.startSites[sel] = sites
+	o.startCalls[sel] = calls
 	return true
 }
 
-func (o *owners) sitesIn(body *ast.BlockStmt, sel *ast.SelectorExpr) []span {
+func (o *owners) startCallsIn(
+	body *ast.BlockStmt, sel *ast.SelectorExpr,
+) map[*ast.BlockStmt][]span {
+	assert.Ok(spanOf(sel).inside(body), "startCallsIn: the start is outside the body")
 	calls := map[ast.Expr]*ast.CallExpr{}
 	ast.Inspect(body, func(node ast.Node) bool {
 		if call, ok := node.(*ast.CallExpr); ok {
@@ -245,24 +249,21 @@ func (o *owners) sitesIn(body *ast.BlockStmt, sel *ast.SelectorExpr) []span {
 		}
 		return true
 	})
-	var sites []span
+	runs := map[*ast.BlockStmt][]span{}
 	followed := map[*ast.FuncLit]bool{}
 	work := []ast.Node{sel}
 	i := 0
 	for ; i < len(work) && i < worklist.NodesMax; i++ {
-		run, ok := enclosingRun(body, work[i])
-		if !ok {
+		held, inPlace := innermostLiteral(body, work[i])
+		if !inPlace {
 			return nil
 		}
-		if run.literal == nil {
-			sites = append(sites, spanOf(work[i]))
+		runs[held.body()] = append(runs[held.body()], spanOf(work[i]))
+		if held.literal == nil || followed[held.literal] {
 			continue
 		}
-		if followed[run.literal] {
-			continue
-		}
-		followed[run.literal] = true
-		called := o.inPlaceCalls(run, calls)
+		followed[held.literal] = true
+		called := o.inPlaceCalls(held, calls)
 		if len(called) == 0 {
 			return nil
 		}
@@ -270,17 +271,24 @@ func (o *owners) sitesIn(body *ast.BlockStmt, sel *ast.SelectorExpr) []span {
 			work = append(work, call)
 		}
 	}
-	assert.Ok(i == len(work), "startSites: worklist reached worklist.NodesMax")
-	return sites
+	assert.Ok(i == len(work), "startCallsIn: worklist reached worklist.NodesMax")
+	return runs
 }
 
-type enclosing struct {
-	body    *ast.BlockStmt
+type heldLiteral struct {
+	holder  *ast.BlockStmt
 	literal *ast.FuncLit
 }
 
-func enclosingRun(body *ast.BlockStmt, target ast.Node) (enclosing, bool) {
-	run := enclosing{body: body}
+func (h heldLiteral) body() *ast.BlockStmt {
+	if h.literal == nil {
+		return h.holder
+	}
+	return h.literal.Body
+}
+
+func innermostLiteral(body *ast.BlockStmt, target ast.Node) (heldLiteral, bool) {
+	held := heldLiteral{holder: body}
 	inPlace := true
 	ast.Inspect(body, func(node ast.Node) bool {
 		if node == nil || node == target || !spanOf(target).inside(node) {
@@ -290,25 +298,25 @@ func enclosingRun(body *ast.BlockStmt, target ast.Node) (enclosing, bool) {
 		case *ast.DeferStmt, *ast.GoStmt:
 			inPlace = false
 		case *ast.FuncLit:
-			if run.literal != nil {
-				run.body = run.literal.Body
+			if held.literal != nil {
+				held.holder = held.literal.Body
 			}
-			run.literal = found
+			held.literal = found
 		}
 		return inPlace
 	})
-	return run, inPlace
+	return held, inPlace
 }
 
-func (o *owners) inPlaceCalls(run enclosing, calls map[ast.Expr]*ast.CallExpr) []*ast.CallExpr {
-	if call := calls[run.literal]; call != nil {
+func (o *owners) inPlaceCalls(held heldLiteral, calls map[ast.Expr]*ast.CallExpr) []*ast.CallExpr {
+	if call := calls[held.literal]; call != nil {
 		return []*ast.CallExpr{call}
 	}
 	var called []*ast.CallExpr
 	direct := true
-	ast.Inspect(run.body, func(node ast.Node) bool {
+	ast.Inspect(held.holder, func(node ast.Node) bool {
 		ident, ok := node.(*ast.Ident)
-		if !ok || !direct || o.soleDefinition(ident) != run.literal {
+		if !ok || !direct || o.soleDefinition(ident) != held.literal {
 			return direct
 		}
 		used := o.pass.TypesInfo.Uses[ident]
@@ -316,7 +324,7 @@ func (o *owners) inPlaceCalls(run enclosing, calls map[ast.Expr]*ast.CallExpr) [
 			return true
 		}
 		call := calls[ident]
-		direct = call != nil && spanOf(run.body).holds(used.Pos())
+		direct = call != nil && spanOf(held.holder).holds(used.Pos())
 		called = append(called, call)
 		return direct
 	})

@@ -51,3 +51,40 @@ func TestHelperFatalBeforeWait(t *testing.T) {
 	requireLong(t)
 	wg.Wait()
 }
+
+// TestFatalInGoroutineAfterNestedStart leaks b's goroutine.
+//
+// known-miss: the t.Fatal after the start ends that literal's path, as it
+// would in the test's own body, though it runs on a's goroutine (ENG-987).
+func TestFatalInGoroutineAfterNestedStart(t *testing.T) {
+	var a, b sync.WaitGroup
+	a.Go(func() {
+		func() { b.Go(work) }()
+		t.Fatal("x")
+	})
+	a.Wait()
+}
+
+// TestFatalInDeferAfterNestedStart leaks the goroutine when the test fails.
+//
+// known-miss: the t.Fatal after the start ends the deferred literal's path,
+// though the goroutine outlives the failed test (ENG-987).
+func TestFatalInDeferAfterNestedStart(t *testing.T) {
+	var wg sync.WaitGroup
+	defer func() {
+		func() { wg.Go(work) }()
+		t.Fatal("x")
+	}()
+}
+
+// TestFatalInCleanupAfterNestedStart leaks the goroutine when the test fails.
+//
+// known-miss: the t.Fatal after the start ends the cleanup's path, though the
+// goroutine outlives the failed test (ENG-987).
+func TestFatalInCleanupAfterNestedStart(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Cleanup(func() {
+		func() { wg.Go(work) }()
+		t.Fatal("x")
+	})
+}

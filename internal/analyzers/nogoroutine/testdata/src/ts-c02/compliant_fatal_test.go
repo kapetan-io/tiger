@@ -456,3 +456,101 @@ func BenchmarkSubStartInCalledLiteralThenFatal(b *testing.B) {
 		}()
 	})
 }
+
+func TestStartThreeCalledLiteralsDownThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	func() {
+		func() {
+			func() {
+				wg.Go(work)
+			}()
+		}()
+	}()
+	func() {
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+// TestNestedSavedStartCalledInPlaceThenFatal saves the start in a local
+// declared inside the called literal and only calls it there.
+func TestNestedSavedStartCalledInPlaceThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	func() {
+		start := func() {
+			wg.Go(work)
+		}
+		start()
+	}()
+	func() {
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+func TestSubtestStartInNestedCalledLiteralThenFatal(t *testing.T) {
+	t.Run("x", func(t *testing.T) {
+		var wg sync.WaitGroup
+		func() {
+			func() {
+				wg.Go(work)
+			}()
+		}()
+		func() {
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		}()
+	})
+}
+
+func TestSavedStartCalledThenWaitedInsideCalledLiteral(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func() {
+		wg.Go(work)
+	}
+	func() {
+		start()
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+func TestSavedStartWaitedInsideCalledLiteral(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func() {
+		wg.Go(work)
+	}
+	func() {
+		start()
+		wg.Wait()
+	}()
+}
+
+// TestParentGroupStartInSubtestCalledLiteralThenFatal reads the start and the
+// t.Fatal inside the subtest as a start written in the t.Run body, like a
+// t.Fatal after a start in that body, whichever function holds the group.
+func TestParentGroupStartInSubtestCalledLiteralThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		func() { wg.Go(work) }()
+		func() {
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		}()
+	})
+}

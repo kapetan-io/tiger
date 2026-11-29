@@ -546,3 +546,199 @@ func TestSubtestSavedStartCalledInsideLiteralAfterWait(t *testing.T) {
 		func() { start() }()
 	})
 }
+
+// TestGoStatementInsideCalledLiteralThenFatal leaks on the t.Fatal path: the
+// literal holding the start runs on a goroutine of its own, one called literal
+// down.
+func TestGoStatementInsideCalledLiteralThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	func() {
+		go func() { // want `TS-C02: this go statement starts a goroutine nobody owns`
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		}()
+	}()
+	func() {
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+// TestCleanupInsideCalledLiteralThenFatal leaks on the t.Fatal path: the
+// cleanup literal registered one called literal down runs after t.Fatal.
+func TestCleanupInsideCalledLiteralThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	func() {
+		t.Cleanup(func() {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		})
+	}()
+	func() {
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+// TestHandedInsideCalledLiteralThenFatal leaks on the t.Fatal path: the
+// literal holding the start goes to another function, one called literal down.
+func TestHandedInsideCalledLiteralThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	func() {
+		ignore(func() {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		})
+	}()
+	func() {
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+// TestNestedSavedStartHandedThenFatal leaks on the t.Fatal path: the saved
+// literal inside the called literal also goes to another function.
+func TestNestedSavedStartHandedThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	func() {
+		start := func() {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		}
+		start()
+		ignore(start)
+	}()
+	func() {
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+// TestNestedSavedStartDeferredThenFatal leaks on the t.Fatal path: the saved
+// literal inside the called literal is also deferred there.
+func TestNestedSavedStartDeferredThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	func() {
+		start := func() {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		}
+		start()
+		defer start()
+	}()
+	func() {
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+// TestNestedSavedStartGoStatementThenFatal leaks on the t.Fatal path: the
+// saved literal inside the called literal also runs on a goroutine of its own.
+func TestNestedSavedStartGoStatementThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	func() {
+		start := func() {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		}
+		start()
+		go start() // want `TS-C02: this go statement starts a goroutine nobody owns`
+	}()
+	func() {
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+// TestCalledLiteralInsideDeferThenFatal leaks on the t.Fatal path: the called
+// literal holding the start sits in a deferred literal, so it runs after
+// t.Fatal.
+func TestCalledLiteralInsideDeferThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	defer func() {
+		func() {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		}()
+	}()
+	func() {
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+// TestStartInDeferTwoLiteralsDownThenFatal leaks on the t.Fatal path: the
+// deferred literal two called literals down runs after t.Fatal.
+func TestStartInDeferTwoLiteralsDownThenFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	func() {
+		func() {
+			defer func() {
+				wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+			}()
+		}()
+	}()
+	func() {
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+// TestSubtestStartInDeferInsideCalledLiteralThenFatal leaks on the t.Fatal
+// path: in the subtest, the deferred literal one called literal down runs
+// after t.Fatal.
+func TestSubtestStartInDeferInsideCalledLiteralThenFatal(t *testing.T) {
+	t.Run("x", func(t *testing.T) {
+		var wg sync.WaitGroup
+		func() {
+			defer func() {
+				wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+			}()
+		}()
+		func() {
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		}()
+	})
+}
+
+// TestNestedCalledStartThenSubtestCallsLiteralFatalOrWait leaks on the
+// t.Fatal path: the start two called literals down runs in the parent, and the
+// t.Fatal fails only the subtest.
+func TestNestedCalledStartThenSubtestCallsLiteralFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	func() {
+		func() {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		}()
+	}()
+	t.Run("wait", func(t *testing.T) {
+		func() {
+			if testing.Short() {
+				t.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		}()
+	})
+}
