@@ -1281,7 +1281,8 @@ func (o *owners) endsPath(node ast.Node, query flowQuery) bool {
 		return false
 	}
 	parent := o.index.Object(ident)
-	if parent == nil || parent.Pos() >= query.outermostRun.Pos() ||
+	if parent == nil || !parentTests[types.TypeString(parent.Type(), nil)] ||
+		parent.Pos() >= query.outermostRun.Pos() ||
 		parent.Parent() == nil || !parent.Parent().Contains(query.outermostRun.Pos()) {
 		return false
 	}
@@ -1305,6 +1306,8 @@ func (o *owners) assignedAgain(local *types.Var, decl *ast.FuncDecl) bool {
 	})
 	return found
 }
+
+var parentTests = map[string]bool{"*testing.T": true, "testing.TB": true}
 
 func (o *owners) failsNow(node ast.Node) (test ast.Expr, fails bool) {
 	stmt, ok := node.(*ast.ExprStmt)
