@@ -3,8 +3,10 @@
 // function around the literal returns only a non-nil error, which excuses the
 // literal's own unwaited success path, a subtest reaches t.Parallel in a way
 // the check does not see, a called literal's error is dropped in a way the
-// check reads as handling it, or a deferred call's argument waits before the
-// start.
+// check reads as handling it, a deferred call's argument waits before the
+// start, a loop's later pass reaches a start written before t.Parallel, or a
+// group in a struct field is waited by an exported method that runs before a
+// parallel subtest resumes.
 package fixture
 
 import (
@@ -440,4 +442,55 @@ func TestDeferArgFatalThenWait(t *testing.T) {
 		return true
 	}())
 	wg.Go(work)
+}
+
+// TestLoopStartBeforeParallel leaks the goroutine the second pass starts.
+//
+// known-miss: the Go is written before t.Parallel and is read where it is
+// written, but the loop's second pass reaches it after the first pass called
+// t.Parallel, so it starts after the test's Wait.
+func TestLoopStartBeforeParallel(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		for i := range 2 {
+			wg.Go(func() {})
+			if i == 0 {
+				t.Parallel()
+			}
+		}
+	})
+	wg.Wait()
+}
+
+type parallelSubtestPool struct{ wg sync.WaitGroup }
+
+// Close waits on the pool's group.
+func (p *parallelSubtestPool) Close() { p.wg.Wait() }
+
+// TestFieldGroupParallelSubtest leaks the goroutine: Close runs before the
+// parallel subtest resumes.
+//
+// known-miss: the group is a struct field, so an exported method that waits
+// on it is enough, wherever it is called.
+func TestFieldGroupParallelSubtest(t *testing.T) {
+	var p parallelSubtestPool
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		p.wg.Go(func() {})
+	})
+	p.Close()
+}
+
+// TestParallelThroughOtherPackageStarts leaks the goroutine: the subtest is
+// parallel, so its Go starts after the test's Wait.
+//
+// known-miss: t.Parallel runs in a helper in another package, and the check
+// follows only functions declared in the package it checks.
+func TestParallelThroughOtherPackageStarts(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		subtesthelp.Parallel(t)
+		wg.Go(func() {})
+	})
+	wg.Wait()
 }

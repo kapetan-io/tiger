@@ -8,6 +8,10 @@
 // Wait counts on the caller's branch where that error is nil when the other
 // branch returns the error or fails the test, and counts when the caller
 // returns the call's result or its named error result, handing the error up.
+// A Go that runs in a parallel subtest is waited by a Wait in that subtest, or
+// after the t.Run of the plain subtest whose t started it, which returns only
+// once its parallel subtests finish; a Go that runs before the subtest calls
+// t.Parallel is waited after its t.Run.
 package fixture
 
 import (
@@ -1614,8 +1618,8 @@ func TestErrorBeforeSavedStartDropped(t *testing.T) {
 	}()
 }
 
-// TestStartBeforeParallelWaitedByTest starts before t.Parallel pauses the
-// subtest, so the Wait after t.Run follows the start.
+// TestStartBeforeParallelWaitedByTest starts before the subtest calls
+// t.Parallel, so the Wait after t.Run follows the start.
 func TestStartBeforeParallelWaitedByTest(t *testing.T) {
 	var wg sync.WaitGroup
 	t.Run("x", func(t *testing.T) {
@@ -1650,4 +1654,98 @@ func TestParallelSubtestWaitsOwnGroupInsideParallel(t *testing.T) {
 			wg.Wait()
 		})
 	})
+}
+
+// TestParallelSubtestInGroupWaitedAfterGroup starts in a parallel subtest of a
+// plain subtest. t.Run("group") returns only after "x" finishes, so the Wait
+// after it follows the start.
+func TestParallelSubtestInGroupWaitedAfterGroup(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(t *testing.T) {
+		t.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestParallelOnNestedSubtestBeforeStart calls t.Parallel on a nested
+// subtest's t, not on the t of the body that starts, so "x" is not paused.
+func TestParallelOnNestedSubtestBeforeStart(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		t.Run("y", func(t *testing.T) { t.Parallel() })
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestHelperParallelOnOtherSubtestBeforeStart calls a helper that makes a
+// subtest of its own t parallel, which does not pause "x".
+func TestHelperParallelOnOtherSubtestBeforeStart(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		runParallelCase(t)
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// BenchmarkStartInRunWaitedAfter starts in a b.Run body, which runs before
+// b.Run returns.
+func BenchmarkStartInRunWaitedAfter(b *testing.B) {
+	var wg sync.WaitGroup
+	b.Run("x", func(b *testing.B) {
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestTwoGroupsAroundParallelSubtest waits after two plain subtests around the
+// parallel one; t.Run("group") returns after "x" finishes.
+func TestTwoGroupsAroundParallelSubtest(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("outer", func(t *testing.T) {
+		t.Run("group", func(t *testing.T) {
+			t.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		})
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestWaitsOnTestGroup waits in the parallel subtest on a group
+// the test declares.
+func TestParallelSubtestWaitsOnTestGroup(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+		wg.Wait()
+	})
+}
+
+// TestSavedStartCalledBeforeParallel calls the saved start before t.Parallel.
+func TestSavedStartCalledBeforeParallel(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		start := func() { wg.Go(func() {}) }
+		start()
+		t.Parallel()
+	})
+	wg.Wait()
+}
+
+// TestNestedSubtestStartsBeforeParallel starts in a plain subtest that runs
+// before the outer subtest calls t.Parallel.
+func TestNestedSubtestStartsBeforeParallel(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		t.Run("y", func(t *testing.T) { wg.Go(func() {}) })
+		t.Parallel()
+	})
+	wg.Wait()
 }

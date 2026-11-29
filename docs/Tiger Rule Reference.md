@@ -883,16 +883,21 @@ use one. For a group held in a local variable, `Wait` must be reached in the sam
 function. A function literal is a function: a start inside a literal is waited when the
 `Wait` follows it in that literal or in a function around it, whoever calls the literal.
 A start inside a literal that runs after that outer `Wait` or alongside it is not
-caught: a deferred or `t.Cleanup` literal, or a goroutine of another group. A parallel
-subtest is caught. When a `t.Run` body, written as the argument or held by a local,
-calls `t.Parallel` at a point written before the start, on any path, the start counts
-as made after the test that called `t.Run` returns. Only a `Wait` inside that body, or
-in a literal it runs, waits for it. A `Wait` around the `t.Run`, deferred or not, does
-not. Neither does one in that test's `t.Cleanup`, although cleanups run after its
-parallel subtests finish, which makes that case an expected false positive. A start
-written before the `t.Parallel` call is read where it is written. A literal saved in a local and called after the `Wait` is caught when
-every use of the local is a call that runs it in place, as described for `t.Fatal`
-paths below. It is not caught when the local is also handed to another call or copied
+caught: a deferred or `t.Cleanup` literal, or a goroutine of another group. A start in
+a parallel subtest is caught. When a `t.Run` body, written as the argument or held by a
+local, calls `t.Parallel` on any path before the point where the start runs, the start
+counts as made after the test that called `t.Run` returns. The body calls `t.Parallel`
+in the ways described for a `Wait` in a `t.Run` body below. The start runs where it is
+written, or where the body calls the literal holding it in place or runs the subtest
+holding it. A `Wait` inside that body, or in a literal it runs, waits for such a
+start. So does a `Wait` after the `t.Run` that started the subtest whose `t` runs the
+parallel one, when that subtest's body counts as running before its `t.Run` returns,
+since that `t.Run` returns once its parallel subtests finish. A `Wait` anywhere else
+around the parallel subtest, deferred or not, does not. Neither does one in the
+`t.Cleanup` of the test that called `t.Run`, although cleanups run after its parallel
+subtests finish, which makes that case an expected false positive (ENG-1071). A literal saved in a local and
+called after the `Wait` is caught when every use of the local is a call that runs it in
+place, as described for `t.Fatal` paths below. It is not caught when the local is also handed to another call or copied
 to another local, when the local is declared before the literal is assigned to it, or
 when the start is a `TryGo`. A `t.Skip` between the start and the `Wait`
 skips the `Wait`, and is not caught either. A skipped test passes, so its path is a
