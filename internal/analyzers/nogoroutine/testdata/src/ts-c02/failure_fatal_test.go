@@ -1603,3 +1603,39 @@ func TestSavedSubtestBodyAlsoCleanupParentFatalOrWait(t *testing.T) {
 	t.Run("x", body)
 	t.Cleanup(func() { body(t) })
 }
+
+// TestCalledLiteralRunsSubtestThenTestFatalOrWait leaks on the t.Fatal path
+// the same as with no literal around it: the literal runs on the test's
+// goroutine, and its t.Fatal is not inside the t.Run body that started.
+func TestCalledLiteralRunsSubtestThenTestFatalOrWait(t *testing.T) {
+	var wg sync.WaitGroup
+	func() {
+		t.Run("y", func(*testing.T) {
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		})
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}()
+}
+
+// TestSubtestCalledLiteralRunsSubtestThenSubtestFatalOrWait leaks on the
+// at.Fatal path, the same as with no literal around the at.Run call.
+func TestSubtestCalledLiteralRunsSubtestThenSubtestFatalOrWait(t *testing.T) {
+	t.Run("a", func(at *testing.T) {
+		var wg sync.WaitGroup
+		run := func() {
+			at.Run("y", func(*testing.T) {
+				wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+			})
+			if testing.Short() {
+				at.Fatal("short")
+			} else {
+				wg.Wait()
+			}
+		}
+		run()
+	})
+}

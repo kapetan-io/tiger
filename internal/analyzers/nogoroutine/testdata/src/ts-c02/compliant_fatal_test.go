@@ -1001,7 +1001,8 @@ func TestStartInNestedSubtestThenParentFatal(t *testing.T) {
 
 // TestStartInNestedParallelSubtestThenParentFatal needs no Wait on the
 // t.Fatal path: a parallel subtest in the chain that fails its parent panics
-// the test binary.
+// the test binary. Its Wait path leaks, since y starts only after x returns,
+// which is the known miss TestParallelSubtestOneLevelDown (ENG-802).
 func TestStartInNestedParallelSubtestThenParentFatal(t *testing.T) {
 	var wg sync.WaitGroup
 	t.Run("x", func(st *testing.T) {

@@ -355,6 +355,9 @@ func (o *owners) outermostRunReaching(
 	if chain.outermostRun == nil || len(chain.runs[body]) == 0 {
 		return nil
 	}
+	if !spanOf(body).inside(chain.outermostRun) {
+		return nil
+	}
 	o.startCalls[sel] = chain.runs
 	return chain.outermostRun
 }
