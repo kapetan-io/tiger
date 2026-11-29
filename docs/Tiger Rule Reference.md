@@ -1006,7 +1006,16 @@ declaration and never used by address, called in that `t.Run` body, in a literal
 or in a nested `t.Run` body. It does not hold for a test reached through a field or a
 struct that embeds it, for a call in a goroutine or a `t.Cleanup` literal, where the
 parent goes on, or for a call made under `b.Run`, which returns to its caller whatever its
-body failed. A literal called where it is written,
+body failed. The same holds for a start inside a literal that a `t.Run` body
+calls where it is written or through a local, as described below, for a group declared
+outside that body, when every literal from the function or `t.Run` body declaring the
+group down to that `t.Run` body is called where it is written or through a local in the
+same way, or is a `t.Run` body written as the `t.Run` argument, and the test failed is
+declared before the first such `t.Run` body below the group's declaration. A `t.Fatal` on
+the subtest itself there ends only the subtest, and so does a parent's `b.Fatal` under
+`b.Run`, so the path goes on and needs a `Wait`, unless the start is written directly in
+a literal and the `t.Fatal` follows it inside that literal, which ends that literal's path
+as described above. A start inside a `defer` or `go` statement never counts this way. A literal called where it is written,
 `defer func() { ... }()` included, or through a local variable that holds it at the call,
 runs on the goroutine of the function that calls it, so a `t.Fatal` in it ends that
 path, and that path needs no `Wait`. This holds only for a start written in place, not

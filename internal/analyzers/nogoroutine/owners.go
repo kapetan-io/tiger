@@ -208,12 +208,18 @@ func (o *owners) waited(group *types.Var, sel *ast.SelectorExpr) bool {
 	query := flowQuery{group: group, start: sel, anyPath: tryGo}
 	defer delete(o.startCalls, sel)
 	for _, literal := range o.literalsAround(decl, group, sel) {
-		query.failNowEnds = o.startsInPlace(sel, literal.body) &&
+		inPlace := o.startsInPlace(sel, literal.body)
+		query.failNowEnds = inPlace &&
 			(o.startWrittenIn(literal.body, sel) || o.subtestHolds(decl, literal.body, group))
+		query.outermostRun = nil
+		if inPlace && !query.failNowEnds {
+			query.outermostRun = o.outermostRunBelowHolder(decl, group, sel)
+		}
 		if unwaited, exits := o.uncovered(literal, query, always); exits && !unwaited {
 			return true
 		}
 	}
+	query.outermostRun = nil
 	query.failNowEnds = o.startsInPlace(sel, decl.Body)
 	if unwaited, _ := o.uncovered(functionOf(decl), query, always); !unwaited {
 		return true
@@ -242,22 +248,45 @@ func (o *owners) startsInPlace(sel *ast.SelectorExpr, body *ast.BlockStmt) bool 
 func (o *owners) startCallsIn(
 	body *ast.BlockStmt, sel *ast.SelectorExpr,
 ) map[*ast.BlockStmt][]span {
-	assert.Ok(spanOf(sel).inside(body), "startCallsIn: the start is outside the body")
+	return o.followStart(body, sel, stopAtSubtests).runs
+}
+
+type subtestCrossing bool
+
+const (
+	stopAtSubtests subtestCrossing = false
+	crossSubtests  subtestCrossing = true
+)
+
+type startChain struct {
+	runs         map[*ast.BlockStmt][]span
+	outermostRun *ast.FuncLit
+}
+
+func (o *owners) followStart(
+	body *ast.BlockStmt, sel *ast.SelectorExpr, crossing subtestCrossing,
+) startChain {
+	assert.Ok(spanOf(sel).inside(body), "followStart: the start is outside the body")
 	calls := map[ast.Expr]*ast.CallExpr{}
+	subtests := map[*ast.FuncLit]*ast.CallExpr{}
 	ast.Inspect(body, func(node ast.Node) bool {
 		if call, ok := node.(*ast.CallExpr); ok {
 			calls[ast.Unparen(call.Fun)] = call
+			if subtest := o.testRunBody(call); subtest != nil {
+				subtests[subtest] = call
+			}
 		}
 		return true
 	})
 	runs := map[*ast.BlockStmt][]span{}
 	followed := map[*ast.FuncLit]bool{}
+	var outermost *ast.FuncLit
 	work := []ast.Node{sel}
 	i := 0
 	for ; i < len(work) && i < worklist.NodesMax; i++ {
 		around, inPlace := innermostLiteral(body, work[i])
 		if !inPlace {
-			return nil
+			return startChain{}
 		}
 		runs[around.body()] = append(runs[around.body()], spanOf(work[i]))
 		if around.literal == nil || followed[around.literal] {
@@ -265,15 +294,33 @@ func (o *owners) startCallsIn(
 		}
 		followed[around.literal] = true
 		called := o.inPlaceCalls(around, calls)
+		run := subtests[around.literal]
+		if crossing == crossSubtests && len(called) == 0 && run != nil {
+			called = []*ast.CallExpr{run}
+			if outermost == nil || around.literal.Pos() < outermost.Pos() {
+				outermost = around.literal
+			}
+		}
 		if len(called) == 0 {
-			return nil
+			return startChain{}
 		}
 		for _, call := range called {
 			work = append(work, call)
 		}
 	}
-	assert.Ok(i == len(work), "startCallsIn: worklist reached worklist.NodesMax")
-	return runs
+	assert.Ok(i == len(work), "followStart: worklist reached worklist.NodesMax")
+	return startChain{runs: runs, outermostRun: outermost}
+}
+
+func (o *owners) testRunBody(call *ast.CallExpr) *ast.FuncLit {
+	selector, isSelector := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !isSelector || len(call.Args) != 2 || o.calleeName(selector) != "(*testing.T).Run" {
+		return nil
+	}
+	if body, isLiteral := ast.Unparen(call.Args[1]).(*ast.FuncLit); isLiteral {
+		return body
+	}
+	return nil
 }
 
 func (o *owners) startWrittenIn(body *ast.BlockStmt, sel *ast.SelectorExpr) bool {
@@ -298,6 +345,18 @@ func (o *owners) subtestHolds(decl *ast.FuncDecl, body *ast.BlockStmt, group *ty
 		return !found
 	})
 	return found
+}
+
+func (o *owners) outermostRunBelowHolder(
+	decl *ast.FuncDecl, group *types.Var, sel *ast.SelectorExpr,
+) *ast.FuncLit {
+	holder := decl.Body
+	for _, node := range enclosingNodes(decl.Body, sel.Pos()) {
+		if literal, ok := node.(*ast.FuncLit); ok && spanOf(literal).holds(group.Pos()) {
+			holder = literal.Body
+		}
+	}
+	return o.followStart(holder, sel, crossSubtests).outermostRun
 }
 
 type literalAround struct {
