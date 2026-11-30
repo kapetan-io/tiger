@@ -102,8 +102,9 @@ import (
 // place, run by t.Run or held by a local only ever called, and each literal
 // between the parallel body and the Wait is a t.Run body or a literal called
 // in place or through such a local, following the same testing variable as
-// the subtest's t at every step. A t reached through an alias, a field or a
-// later argument drops the pause. Then only a Wait in that body, in a literal
+// the subtest's t at every step: a parameter of an enclosing function, or a
+// local assigned once from it. Any other t drops the pause. Then only a
+// Wait in that body, in a literal
 // it runs, or after the t.Run of a subtest that never calls t.Parallel and on
 // whose t the parallel subtest was started counts. A t.Parallel counts only as
 // a statement of the body, not inside a branch, loop or literal, after no

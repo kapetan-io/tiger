@@ -516,7 +516,7 @@ func (o *owners) pauseAt(
 ) (pause, bool) {
 	sites, known := o.callSites(decl, literal, parent)
 	if !o.startedOn(paused, literal) {
-		if !o.runnersOutside(paused, literal) {
+		if !o.runnersOutside(paused, decl, literal) {
 			return pause{}, false
 		}
 		if known || o.runBody(parent, literal) {
@@ -536,7 +536,7 @@ func (o *owners) pauseAt(
 			return pause{}, true
 		}
 		arg := o.unalias(o.index.Object(site.Args[0]), site)
-		if arg == nil || arg.IsField() || !testingT(arg) {
+		if !o.testingParam(arg, decl) {
 			return pause{}, true
 		}
 		if on != nil && arg != on {
@@ -544,10 +544,13 @@ func (o *owners) pauseAt(
 		}
 		on = arg
 	}
+	if on == nil {
+		return pause{}, true
+	}
 	return pause{parallel: true, on: on}, true
 }
 
-func (o *owners) runnersOutside(paused pause, literal *ast.FuncLit) bool {
+func (o *owners) runnersOutside(paused pause, decl *ast.FuncDecl, literal *ast.FuncLit) bool {
 	runners := []*types.Var{paused.on}
 	if paused.on == nil {
 		runners = nil
@@ -556,9 +559,15 @@ func (o *owners) runnersOutside(paused pause, literal *ast.FuncLit) bool {
 		}
 	}
 	return len(runners) > 0 && !slices.ContainsFunc(runners, func(runner *types.Var) bool {
-		return runner == nil || runner.IsField() || !testingT(runner) ||
-			spanOf(literal).holds(runner.Pos())
+		return !o.testingParam(runner, decl) || spanOf(literal).holds(runner.Pos())
 	})
+}
+
+func (o *owners) testingParam(runner *types.Var, decl *ast.FuncDecl) bool {
+	if runner == nil || !o.index.IsParameter(runner) || !testingT(runner) {
+		return false
+	}
+	return len(o.index.Definitions(runner, decl)) == 0
 }
 
 func testingT(runner *types.Var) bool {

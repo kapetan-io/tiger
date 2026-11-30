@@ -10,7 +10,8 @@
 // handed to a function that calls it with a subtest's t, a t.Parallel sits
 // inside a branch, a group or a literal holding a parallel
 // subtest escapes the uses the check follows, a group is declared at package
-// level or wrapped in a type, or a group in a
+// level or wrapped in a type, a fuzz target calls a saved parallel body, or
+// a group in a
 // struct field is waited by an exported method that runs before a parallel
 // subtest resumes.
 package fixture
@@ -908,6 +909,24 @@ func TestGroupHandedToPlainHelper(t *testing.T) {
 			t.Parallel()
 			wg.Go(func() {})
 		})
+	})
+	wg.Wait()
+}
+
+// FuzzSavedBodyParallel leaks: each seed's body calls t.Parallel, so its Go
+// runs after f.Fuzz returns and after the Wait.
+//
+// known-miss: the check does not count a t.Parallel in a saved body that the
+// fuzz target calls.
+func FuzzSavedBodyParallel(f *testing.F) {
+	var wg sync.WaitGroup
+	f.Add("seed")
+	body := func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		body(t)
 	})
 	wg.Wait()
 }

@@ -2174,3 +2174,72 @@ func TestGroupCalledInPlaceWithAlias(t *testing.T) {
 	})
 	wg.Wait()
 }
+
+// TestParallelSubtestOnOuterVarAssignedTwice runs "x" on cur, which holds the
+// t of "group" when t.Run("x") runs. The check does not follow a variable
+// assigned more than once, so it reads "x" as run before t.Run("x") returns.
+func TestParallelSubtestOnOuterVarAssignedTwice(t *testing.T) {
+	var wg sync.WaitGroup
+	var cur *testing.T
+	cur = t
+	t.Run("group", func(gt *testing.T) {
+		cur = gt
+		cur.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+var packageT *testing.T
+
+// TestParallelSubtestOnPackageT runs "x" on a package-level variable holding
+// the t of "group".
+func TestParallelSubtestOnPackageT(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(gt *testing.T) {
+		packageT = gt
+		packageT.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestGroupCalledWithPackageT calls g with a package-level variable holding
+// the t of "group".
+func TestGroupCalledWithPackageT(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(gt *testing.T) {
+		packageT = gt
+		g := func(rt *testing.T) {
+			rt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}
+		g(packageT)
+	})
+	wg.Wait()
+}
+
+// TestGroupCalledWithOuterVarAssignedTwice calls g with cur, which holds the t
+// of "group" when g runs.
+func TestGroupCalledWithOuterVarAssignedTwice(t *testing.T) {
+	var wg sync.WaitGroup
+	var cur *testing.T
+	cur = t
+	t.Run("group", func(gt *testing.T) {
+		cur = gt
+		g := func(rt *testing.T) {
+			rt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}
+		g(cur)
+	})
+	wg.Wait()
+}
