@@ -97,15 +97,13 @@ import (
 // Wait, because a Wait there waits on itself (failure_literal_test.go). A Go
 // that runs in a t.Run or f.Fuzz body after the body calls t.Parallel starts
 // after the body of the test that called t.Run returns. The check reads it so
-// only when it accounts for every step to the Wait: the group is a local used
-// only through method calls, every literal that may Wait on it is called in
-// place, run by t.Run or held by a local only ever called, and each literal
-// between the parallel body and the Wait is a t.Run body or a literal called
-// in place or through such a local, following the same testing variable as
-// the subtest's t at every step: a parameter of an enclosing function, or a
-// local assigned once from it. Any other t drops the pause. Then only a
-// Wait in that body, in a literal
-// it runs, or after the t.Run of a subtest that never calls t.Parallel and on
+// only when every literal from the Go out to the test function is a t.Run or
+// f.Fuzz body written in place and run on the t parameter of the function
+// directly around it, never assigned or address-taken, the group is a local
+// used only through method calls, and every literal that may Wait on it is
+// called in place, run by t.Run or held by a local only ever called. Then only
+// a Wait in that body, in a literal it runs, or after the t.Run of a subtest
+// that never calls t.Parallel and on
 // whose t the parallel subtest was started counts. A t.Parallel counts only as
 // a statement of the body, not inside a branch, loop or literal, after no
 // statement that may return. Any other step, such as a
@@ -121,7 +119,9 @@ import (
 // a t.Parallel the check does not see, such as one in another package's
 // helper or in a literal held by a local, a parallel body handed to a function
 // that runs it with t.Run, a parallel literal handed to a function that calls it
-// with a subtest's t, a t.Parallel inside a branch, a group
+// with a subtest's t, a Go in a literal that is not an in-place t.Run body, a
+// t.Run on an alias, an embedding struct or an outer t, a t.Parallel inside a
+// branch, a group
 // whose address is taken or that is handed to a call, a literal holding a
 // parallel subtest that escapes the locals the check follows,
 // a group in a struct field waited by an exported method before a parallel

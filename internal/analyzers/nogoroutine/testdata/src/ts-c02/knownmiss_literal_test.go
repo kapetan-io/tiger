@@ -10,7 +10,9 @@
 // handed to a function that calls it with a subtest's t, a t.Parallel sits
 // inside a branch, a group or a literal holding a parallel
 // subtest escapes the uses the check follows, a group is declared at package
-// level or wrapped in a type, a fuzz target calls a saved parallel body, or
+// level or wrapped in a type, a fuzz target calls a saved parallel body, a
+// Go sits in a literal that is not an in-place t.Run body, t.Run is called on
+// an alias, an embedding struct or an outer t, or
 // a group in a
 // struct field is waited by an exported method that runs before a parallel
 // subtest resumes.
@@ -927,6 +929,185 @@ func FuzzSavedBodyParallel(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, s string) {
 		body(t)
+	})
+	wg.Wait()
+}
+
+// TestSavedParallelSubtestStarts leaks the same way through a saved body.
+//
+// known-miss: the check reads a paused start only through t.Run bodies written
+// in place on the t of the function around them, and here the body is run through a local, not written in place in t.Run.
+func TestSavedParallelSubtestStarts(t *testing.T) {
+	var wg sync.WaitGroup
+	body := func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	}
+	t.Run("x", body)
+	wg.Wait()
+}
+
+// TestParallelSubtestStartsInCalledLiteral leaks: the literal called in place
+// runs after t.Parallel, still after the test's Wait.
+//
+// known-miss: the check reads a paused start only through t.Run bodies written
+// in place on the t of the function around them, and here the start sits in a literal that is not a t.Run body.
+func TestParallelSubtestStartsInCalledLiteral(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		func() {
+			wg.Go(func() {})
+		}()
+	})
+	wg.Wait()
+}
+
+// TestSavedLiteralBeforeParallelCalledAfter leaks: the literal is written
+// before t.Parallel but called after it.
+//
+// known-miss: the check reads a paused start only through t.Run bodies written
+// in place on the t of the function around them, and here the start sits in a saved literal, not a t.Run body.
+func TestSavedLiteralBeforeParallelCalledAfter(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		start := func() {
+			wg.Go(func() {})
+		}
+		t.Parallel()
+		start()
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestThroughHelperLiteralStarts leaks: the helper literal runs
+// "y" on the t of "x", so "y" resumes after the body of "x" returns.
+//
+// known-miss: the check reads a paused start only through t.Run bodies written
+// in place on the t of the function around them, and here the subtest is run by a literal called through a local.
+func TestParallelSubtestThroughHelperLiteralStarts(t *testing.T) {
+	t.Run("x", func(st *testing.T) {
+		var wg sync.WaitGroup
+		helper := func(st2 *testing.T) {
+			st2.Run("y", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}
+		helper(st)
+		wg.Wait()
+	})
+}
+
+// TestDeferredStartBeforeParallel leaks: the deferred start runs when "y"
+// ends, after t.Parallel.
+//
+// known-miss: the check reads a paused start only through t.Run bodies written
+// in place on the t of the function around them, and here the start sits in a deferred literal, not a t.Run body.
+func TestDeferredStartBeforeParallel(t *testing.T) {
+	t.Run("x", func(st *testing.T) {
+		var wg sync.WaitGroup
+		st.Run("y", func(t *testing.T) {
+			defer func() {
+				wg.Go(func() {})
+			}()
+			t.Parallel()
+		})
+		wg.Wait()
+	})
+}
+
+// TestParallelInCalledLiteralBeforeStart leaks: the literal called in place
+// calls t.Parallel before it starts.
+//
+// known-miss: the check reads a paused start only through t.Run bodies written
+// in place on the t of the function around them, and here the start sits in a literal that is not a t.Run body.
+func TestParallelInCalledLiteralBeforeStart(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		func() {
+			t.Parallel()
+			wg.Go(func() {})
+		}()
+	})
+	wg.Wait()
+}
+
+// TestGroupRunThroughHelperWaitsInside leaks: "x" is parallel, so it starts
+// after the body of "group" returns, after the Wait inside "group".
+//
+// known-miss: the check reads a paused start only through t.Run bodies written
+// in place on the t of the function around them, and here the group literal is handed to a helper, not written in place in t.Run.
+func TestGroupRunThroughHelperWaitsInside(t *testing.T) {
+	runCase(t, func(gt *testing.T) {
+		var wg sync.WaitGroup
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+		wg.Wait()
+	})
+}
+
+// TestSavedGroupCalledInPlaceLeaks leaks: "group" is a local only ever
+// called, so it returns before "x" starts, and the Wait after it runs first.
+//
+// known-miss: the check reads a paused start only through t.Run bodies written
+// in place on the t of the function around them, and here the group is a literal called through a local.
+func TestSavedGroupCalledInPlaceLeaks(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("outer", func(ot *testing.T) {
+		group := func(gt *testing.T) {
+			gt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+			wg.Wait()
+		}
+		group(ot)
+	})
+}
+
+// TestAliasRunnerParallelSubtest leaks: "x" runs on the test's t through tt,
+// so it resumes after the Wait.
+//
+// known-miss: t.Run is called on tt, not on the t parameter itself.
+func TestAliasRunnerParallelSubtest(t *testing.T) {
+	var wg sync.WaitGroup
+	tt := t
+	tt.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestEmbeddedRunnerParallelSubtest leaks: "x" runs on the test's t through
+// an embedded field, so it resumes after the Wait.
+//
+// known-miss: t.Run is called on a struct embedding t, not on the t
+// parameter itself.
+func TestEmbeddedRunnerParallelSubtest(t *testing.T) {
+	var wg sync.WaitGroup
+	r := embeddedRunner{T: t}
+	r.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestOnOuterTInsideGroup leaks: "x" runs on the test's t, not
+// on the t of "group", so it resumes after the test's body returns.
+//
+// known-miss: t.Run is called on a t from outside the literal around it.
+func TestParallelSubtestOnOuterTInsideGroup(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(gt *testing.T) {
+		t.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
 	})
 	wg.Wait()
 }

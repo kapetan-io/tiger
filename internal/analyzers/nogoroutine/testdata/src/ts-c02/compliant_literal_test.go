@@ -2243,3 +2243,90 @@ func TestGroupCalledWithOuterVarAssignedTwice(t *testing.T) {
 	})
 	wg.Wait()
 }
+
+// TestParallelSubtestOnSiblingParamThroughOuterLocal runs "x" on cur, which
+// setup sets to the t of "group", so t.Run("group") returns after "x".
+func TestParallelSubtestOnSiblingParamThroughOuterLocal(t *testing.T) {
+	var wg sync.WaitGroup
+	var cur *testing.T
+	setup := func(st *testing.T) { cur = st }
+	t.Run("group", func(gt *testing.T) {
+		setup(gt)
+		cur.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestGroupCalledWithSiblingParamThroughOuterLocal calls g with cur, which
+// setup sets to the t of "group".
+func TestGroupCalledWithSiblingParamThroughOuterLocal(t *testing.T) {
+	var wg sync.WaitGroup
+	var cur *testing.T
+	setup := func(st *testing.T) { cur = st }
+	t.Run("group", func(gt *testing.T) {
+		setup(gt)
+		g := func(rt *testing.T) {
+			rt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}
+		g(cur)
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestOnSiblingParamThroughInnerLocal runs "x" on cur, which
+// setup sets through its own local to the t of "group".
+func TestParallelSubtestOnSiblingParamThroughInnerLocal(t *testing.T) {
+	var wg sync.WaitGroup
+	var cur *testing.T
+	setup := func(st *testing.T) {
+		inner := st
+		cur = inner
+	}
+	t.Run("group", func(gt *testing.T) {
+		setup(gt)
+		cur.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestOnParamWrittenThroughPointer runs "x" on t after *p sets
+// it to the t of "group".
+func TestParallelSubtestOnParamWrittenThroughPointer(t *testing.T) {
+	var wg sync.WaitGroup
+	p := &t
+	t.Run("group", func(gt *testing.T) {
+		*p = gt
+		t.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestGroupCalledWithParamWrittenThroughPointer calls g with t after *p sets
+// it to the t of "group".
+func TestGroupCalledWithParamWrittenThroughPointer(t *testing.T) {
+	var wg sync.WaitGroup
+	p := &t
+	t.Run("group", func(gt *testing.T) {
+		*p = gt
+		g := func(rt *testing.T) {
+			rt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}
+		g(t)
+	})
+	wg.Wait()
+}
