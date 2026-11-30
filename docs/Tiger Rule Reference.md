@@ -907,10 +907,11 @@ subtests were checked.
 The steps it accounts for:
 - The parallel body is the `t.Run` or `f.Fuzz` argument, or a local holding it that the
   same function passes to `t.Run`, and every `t.Run` that may run it is called on a
-  variable. The body calls `t.Parallel` before the start in the ways listed below under
-  "A body calls `t.Parallel` when", or in a literal called where it is written, at a
-  point written before the point where the start runs, on a branch that does not return
-  after it. The start runs where it is written, where the body calls in place the
+  variable. The body calls `t.Parallel` on its own `t` before the point where the start
+  runs, as a statement of the body itself, not inside a branch, loop or literal, with no
+  statement before it that may return. A call of a literal written in place, or of a
+  same-package function handed that `t`, counts when that function calls `t.Parallel`
+  the same way. The start runs where it is written, where the body calls in place the
   literal holding it or runs the subtest holding it, or, for a start in a deferred
   literal or in any literal the check cannot follow to its call, at the end of the body.
 - The group is a local variable of the function, and every use of it is a method call
@@ -923,8 +924,9 @@ The steps it accounts for:
 - Each literal between the parallel body and the function that waits is accounted for.
   When the parallel subtest was started on the literal's own `t`, the waiting ends at
   that literal if it is a `t.Run` or `f.Fuzz` body, so a `Wait` after that `t.Run`
-  counts, as long as the literal never calls `t.Parallel`, since its `t.Run` returns
-  only once its parallel subtests finish. If the literal is called where it is written,
+  counts, as long as the literal does not call `t.Parallel` in the way just described
+  for the parallel body, since its `t.Run` returns only once its parallel subtests
+  finish. If the literal is called where it is written,
   or through a local whose every use is a call made in the function that holds the
   literal outside any `defer` or `go` statement, and every call passes the same
   variable as its `t`, the waiting goes on with that variable. Any other literal on the
@@ -951,8 +953,8 @@ These are not caught:
   resumes;
 - a subtest run through a slice element, or a `t.Parallel` called through a slice
   element, a field, a type assertion or a method value;
-- a `t.Parallel` on a branch that returns after it, or before an `if false { return }`
-  on its branch;
+- a `t.Parallel` inside a branch, loop or switch, or after a statement that may return,
+  including one on a branch that returns after it;
 - a start written before `t.Parallel` that a later pass of a loop reaches after an
   earlier pass called it;
 - a `t.Parallel` in a literal held by a local and called before the start;

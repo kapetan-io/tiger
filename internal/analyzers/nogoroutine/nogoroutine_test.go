@@ -103,7 +103,9 @@ import (
 // between the parallel body and the Wait is a t.Run body or a literal called
 // in place or through such a local. Then only a Wait in that body, in a literal
 // it runs, or after the t.Run of a subtest that never calls t.Parallel and on
-// whose t the parallel subtest was started counts. Any other step, such as a
+// whose t the parallel subtest was started counts. A t.Parallel counts only as
+// a statement of the body, not inside a branch, loop or literal, after no
+// statement that may return. Any other step, such as a
 // literal handed to a function, the group's address or a t.Cleanup that may
 // Wait, keeps the reading of a body run before t.Run returns
 // (compliant_literal_test.go, failure_literal_test.go). A Wait in that test's
@@ -116,7 +118,7 @@ import (
 // a t.Parallel the check does not see, such as one in another package's
 // helper or in a literal held by a local, a parallel body handed to a function
 // that runs it with t.Run, a parallel literal handed to a function that calls it
-// with a subtest's t, a t.Parallel on a branch that returns after it, a group
+// with a subtest's t, a t.Parallel inside a branch, a group
 // whose address is taken or that is handed to a call, a literal holding a
 // parallel subtest that escapes the locals the check follows,
 // a group in a struct field waited by an exported method before a parallel

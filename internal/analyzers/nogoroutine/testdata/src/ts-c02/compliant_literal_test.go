@@ -2060,3 +2060,18 @@ func TestGroupCalledInPlaceInPlainGroup(t *testing.T) {
 	})
 	wg.Wait()
 }
+
+// TestGroupParallelOnlyInUncalledLiteral never runs the literal that calls
+// gt.Parallel, so "group" is not parallel and t.Run("group") returns after
+// "x" finishes.
+func TestGroupParallelOnlyInUncalledLiteral(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(gt *testing.T) {
+		_ = func() { gt.Parallel() }
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}

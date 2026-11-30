@@ -7,8 +7,8 @@
 // start, a loop's later pass reaches a start written before t.Parallel, a
 // literal held by a local calls t.Parallel before the start, a parallel body
 // is handed to a function that runs it with t.Run, a parallel literal is
-// handed to a function that calls it with a subtest's t, a t.Parallel sits on
-// a branch that returns after it, a group or a literal holding a parallel
+// handed to a function that calls it with a subtest's t, a t.Parallel sits
+// inside a branch, a group or a literal holding a parallel
 // subtest escapes the uses the check follows, or a group in a
 // struct field is waited by an exported method that runs before a parallel
 // subtest resumes.
@@ -565,8 +565,8 @@ func TestParallelLiteralHandedToCallerWaitedAfterParent(t *testing.T) {
 // TestParallelOnReturningBranch leaks: the branch calls t.Parallel, starts
 // the Go and returns, so "x" resumes after the Wait.
 //
-// known-miss: the check reads a t.Parallel on a branch that returns after it
-// as maybe skipped, and so reads "x" as run before t.Run("x") returns.
+// known-miss: the check counts only a t.Parallel that runs on every path to
+// the start, so it reads "x" as run before t.Run("x") returns.
 func TestParallelOnReturningBranch(t *testing.T) {
 	var wg sync.WaitGroup
 	t.Run("x", func(t *testing.T) {
@@ -780,5 +780,40 @@ func TestSavedGroupAddressTaken(t *testing.T) {
 	}
 	run := &g
 	(*run)(t)
+	wg.Wait()
+}
+
+// TestParallelSubtestOnOneBranchStarts leaks on the branch that calls
+// t.Parallel.
+//
+// known-miss: the check counts only a t.Parallel that runs on every path to
+// the start, so it reads "x" as run before t.Run("x") returns.
+func TestParallelSubtestOnOneBranchStarts(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		if testing.Short() {
+			t.Parallel()
+		}
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestGroupParallelOnFalseBranch does not leak today, and leaks once the
+// branch runs.
+//
+// known-miss: the same as TestParallelSubtestOnOneBranchStarts, for the
+// group around a parallel subtest.
+func TestGroupParallelOnFalseBranch(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(gt *testing.T) {
+		if testing.Short() {
+			gt.Parallel()
+		}
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
 	wg.Wait()
 }

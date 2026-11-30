@@ -2112,19 +2112,6 @@ func TestParallelSubtestThroughHelperStarts(t *testing.T) {
 	wg.Wait()
 }
 
-// TestParallelSubtestOnOneBranchStarts leaks on the branch that calls
-// t.Parallel.
-func TestParallelSubtestOnOneBranchStarts(t *testing.T) {
-	var wg sync.WaitGroup
-	t.Run("x", func(t *testing.T) {
-		if testing.Short() {
-			t.Parallel()
-		}
-		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
-	})
-	wg.Wait()
-}
-
 // TestParallelSubtestDeferredWait leaks: the deferred Wait runs when the test
 // function returns, before the parallel subtest resumes.
 func TestParallelSubtestDeferredWait(t *testing.T) {

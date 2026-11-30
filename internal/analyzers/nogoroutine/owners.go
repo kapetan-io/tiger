@@ -641,7 +641,7 @@ func (o *owners) pauseOf(
 }
 
 func (o *owners) pauseOfRunner(decl *ast.FuncDecl, literal *ast.FuncLit) pause {
-	if !o.callsParallel(literal) {
+	if !o.callsParallel(literal) || !o.surelyParallel(literal.Body, o.subtestOf(literal)) {
 		return pause{}
 	}
 	return o.provenPause(decl, literal)
@@ -829,35 +829,80 @@ func (o *owners) callsParallelBefore(literal *ast.FuncLit, sel *ast.SelectorExpr
 }
 
 func (o *owners) callsParallelIn(body *ast.BlockStmt, sites []span, subtest *types.Var) bool {
-	return o.callsIn(body, func(call *ast.CallExpr) bool {
-		after := slices.ContainsFunc(sites, func(site span) bool { return call.End() <= site.from })
-		return after && !returnsAfter(body, call) && o.marksParallel(call, subtest, searched{})
-	})
-}
-
-func returnsAfter(body *ast.BlockStmt, call *ast.CallExpr) bool {
-	returns := false
-	ast.Inspect(body, func(node ast.Node) bool {
-		if node == nil || returns || node.Pos() > call.Pos() || call.End() > node.End() {
+	for _, stmt := range body.List {
+		if !slices.ContainsFunc(sites, func(site span) bool { return stmt.End() <= site.from }) {
 			return false
 		}
-		var branch []ast.Stmt
-		switch block := node.(type) {
-		case *ast.BlockStmt:
-			if block != body {
-				branch = block.List
-			}
-		case *ast.CaseClause:
-			branch = block.Body
-		case *ast.CommClause:
-			branch = block.Body
+		if o.surelyParallel(&ast.BlockStmt{List: []ast.Stmt{stmt}}, subtest) {
+			return true
 		}
-		returns = slices.ContainsFunc(branch, func(stmt ast.Stmt) bool {
-			return stmt.Pos() > call.End() && returnsIn(stmt)
-		})
-		return !returns
-	})
-	return returns
+		if returnsIn(stmt) {
+			return false
+		}
+	}
+	return false
+}
+
+type parallelSearch struct {
+	body    *ast.BlockStmt
+	subtest *types.Var
+}
+
+func (o *owners) surelyParallel(body *ast.BlockStmt, subtest *types.Var) bool {
+	work := []parallelSearch{{body: body, subtest: subtest}}
+	seen := map[parallelSearch]bool{}
+	i := 0
+	for ; i < len(work) && i < worklist.NodesMax; i++ {
+		item := work[i]
+		if item.subtest == nil || seen[item] {
+			continue
+		}
+		seen[item] = true
+		for _, stmt := range item.body.List {
+			if expr, isExpr := stmt.(*ast.ExprStmt); isExpr {
+				if call, isCall := ast.Unparen(expr.X).(*ast.CallExpr); isCall {
+					if o.marksOwnParallel(call, item.subtest) {
+						return true
+					}
+					work = append(work, o.parallelCallees(call, item.subtest)...)
+				}
+			}
+			if returnsIn(stmt) {
+				break
+			}
+		}
+	}
+	assert.Ok(i == len(work), "surelyParallel: worklist reached worklist.NodesMax")
+	return false
+}
+
+func (o *owners) marksOwnParallel(call *ast.CallExpr, subtest *types.Var) bool {
+	selector, isSelector := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	return isSelector && o.calleeName(selector) == "(*testing.T).Parallel" &&
+		o.onSubtest(selector, subtest)
+}
+
+func (o *owners) parallelCallees(call *ast.CallExpr, subtest *types.Var) []parallelSearch {
+	if literal, isLiteral := ast.Unparen(call.Fun).(*ast.FuncLit); isLiteral {
+		return []parallelSearch{{body: literal.Body, subtest: subtest}}
+	}
+	decl := o.calledDecl(call)
+	if decl == nil {
+		return nil
+	}
+	args := call.Args
+	selector, isSelector := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if isSelector && o.pass.TypesInfo.Types[selector.X].IsType() && len(args) > 0 {
+		args = args[1:]
+	}
+	params := paramNames(decl)
+	var next []parallelSearch
+	for i, arg := range args {
+		if i < len(params) && params[i] != nil && o.index.Object(arg) == subtest {
+			next = append(next, parallelSearch{body: decl.Body, subtest: o.index.Object(params[i])})
+		}
+	}
+	return next
 }
 
 func returnsIn(stmt ast.Stmt) bool {
