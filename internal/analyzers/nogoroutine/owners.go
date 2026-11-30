@@ -516,6 +516,9 @@ func (o *owners) pauseAt(
 ) (pause, bool) {
 	sites, known := o.callSites(decl, literal, parent)
 	if !o.startedOn(paused, literal) {
+		if !o.runnersOutside(paused, literal) {
+			return pause{}, false
+		}
 		if known || o.runBody(parent, literal) {
 			return paused, true
 		}
@@ -532,8 +535,8 @@ func (o *owners) pauseAt(
 		if len(site.Args) == 0 {
 			return pause{}, true
 		}
-		arg := o.index.Object(site.Args[0])
-		if arg == nil {
+		arg := o.unalias(o.index.Object(site.Args[0]), site)
+		if arg == nil || arg.IsField() || !testingT(arg) {
 			return pause{}, true
 		}
 		if on != nil && arg != on {
@@ -544,9 +547,31 @@ func (o *owners) pauseAt(
 	return pause{parallel: true, on: on}, true
 }
 
+func (o *owners) runnersOutside(paused pause, literal *ast.FuncLit) bool {
+	runners := []*types.Var{paused.on}
+	if paused.on == nil {
+		runners = nil
+		for _, run := range paused.runs {
+			runners = append(runners, o.unalias(o.index.Object(run.X), run))
+		}
+	}
+	return len(runners) > 0 && !slices.ContainsFunc(runners, func(runner *types.Var) bool {
+		return runner == nil || runner.IsField() || !testingT(runner) ||
+			spanOf(literal).holds(runner.Pos())
+	})
+}
+
+func testingT(runner *types.Var) bool {
+	switch types.TypeString(runner.Type(), nil) {
+	case "*testing.T", "*testing.B", "*testing.F":
+		return true
+	}
+	return false
+}
+
 func (o *owners) startedOn(paused pause, literal *ast.FuncLit) bool {
 	subtest := o.subtestOf(literal)
-	if subtest == nil {
+	if subtest == nil || !testingT(subtest) {
 		return false
 	}
 	if paused.on != nil {

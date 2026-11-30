@@ -2075,3 +2075,102 @@ func TestGroupParallelOnlyInUncalledLiteral(t *testing.T) {
 	})
 	wg.Wait()
 }
+
+// TestGroupCalledWithAliasOfGroupT runs "x" on tt, which is the t of "group",
+// so t.Run("group") returns after "x" finishes. The check does not follow tt to
+// the t of "group", so it reads "x" as run before g returns.
+func TestGroupCalledWithAliasOfGroupT(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(t *testing.T) {
+		tt := t
+		g := func(gt *testing.T) {
+			gt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}
+		g(tt)
+	})
+	wg.Wait()
+}
+
+// TestGroupCalledWithTSecond passes the t of "group" as the second argument.
+func TestGroupCalledWithTSecond(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(t *testing.T) {
+		g := func(name string, gt *testing.T) {
+			gt.Run(name, func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}
+		g("x", t)
+	})
+	wg.Wait()
+}
+
+type embeddedRunner struct{ *testing.T }
+
+// TestGroupCalledWithEmbeddedT passes the t of "group" through an embedded
+// field.
+func TestGroupCalledWithEmbeddedT(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(t *testing.T) {
+		r := embeddedRunner{T: t}
+		g := func(gt *testing.T) {
+			gt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}
+		g(r.T)
+	})
+	wg.Wait()
+}
+
+type fieldRunner struct{ t *testing.T }
+
+// TestParallelSubtestOnFieldOfGroupT runs "x" on a struct field holding the t
+// of "group".
+func TestParallelSubtestOnFieldOfGroupT(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(gt *testing.T) {
+		s := fieldRunner{t: gt}
+		s.t.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestOnReassignedT runs "x" on r, reassigned to the t of
+// "group".
+func TestParallelSubtestOnReassignedT(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(gt *testing.T) {
+		r := t
+		r = gt
+		r.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestGroupCalledInPlaceWithAlias calls the literal where it is written with
+// an alias of the t of "group".
+func TestGroupCalledInPlaceWithAlias(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(t *testing.T) {
+		alias := t
+		func(x *testing.T) {
+			x.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}(alias)
+	})
+	wg.Wait()
+}

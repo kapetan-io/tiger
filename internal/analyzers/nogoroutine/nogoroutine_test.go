@@ -101,7 +101,9 @@ import (
 // only through method calls, every literal that may Wait on it is called in
 // place, run by t.Run or held by a local only ever called, and each literal
 // between the parallel body and the Wait is a t.Run body or a literal called
-// in place or through such a local. Then only a Wait in that body, in a literal
+// in place or through such a local, following the same testing variable as
+// the subtest's t at every step. A t reached through an alias, a field or a
+// later argument drops the pause. Then only a Wait in that body, in a literal
 // it runs, or after the t.Run of a subtest that never calls t.Parallel and on
 // whose t the parallel subtest was started counts. A t.Parallel counts only as
 // a statement of the body, not inside a branch, loop or literal, after no
@@ -122,7 +124,7 @@ import (
 // whose address is taken or that is handed to a call, a literal holding a
 // parallel subtest that escapes the locals the check follows,
 // a group in a struct field waited by an exported method before a parallel
-// subtest resumes, a
+// subtest resumes, a package-level or wrapped group, a
 // t.Fatal that skips the Wait, and a literal
 // inside a function that returns only a non-nil error are documented gaps
 // (knownmiss_literal_test.go), and so

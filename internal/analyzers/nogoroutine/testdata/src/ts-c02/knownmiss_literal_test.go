@@ -9,7 +9,8 @@
 // is handed to a function that runs it with t.Run, a parallel literal is
 // handed to a function that calls it with a subtest's t, a t.Parallel sits
 // inside a branch, a group or a literal holding a parallel
-// subtest escapes the uses the check follows, or a group in a
+// subtest escapes the uses the check follows, a group is declared at package
+// level or wrapped in a type, or a group in a
 // struct field is waited by an exported method that runs before a parallel
 // subtest resumes.
 package fixture
@@ -810,6 +811,99 @@ func TestGroupParallelOnFalseBranch(t *testing.T) {
 		if testing.Short() {
 			gt.Parallel()
 		}
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+var packageGroup sync.WaitGroup
+
+// TestPackageGroupParallelSubtest leaks: "x" resumes after the Wait.
+//
+// known-miss: a package-level group may be waited anywhere, so the check
+// reads "x" as run before t.Run("x") returns.
+func TestPackageGroupParallelSubtest(t *testing.T) {
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		packageGroup.Go(func() {})
+	})
+	packageGroup.Wait()
+}
+
+type wrappedGroup struct{ sync.WaitGroup }
+
+// TestWrappedGroupParallelSubtest leaks: "x" resumes after the Wait.
+//
+// known-miss: the group is a field of a type with its own Wait, so the check
+// reads "x" as run before t.Run("x") returns.
+func TestWrappedGroupParallelSubtest(t *testing.T) {
+	var group wrappedGroup
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		group.Go(func() {})
+	})
+	group.Wait()
+}
+
+// TestSavedGroupDeferred leaks: the deferred g(t) starts "x" after the Wait.
+//
+// known-miss: g is called in a defer, which the check does not place.
+func TestSavedGroupDeferred(t *testing.T) {
+	var wg sync.WaitGroup
+	g := func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	}
+	defer g(t)
+	wg.Wait()
+}
+
+// TestSavedGroupCalledFromTwoFunctions leaks: g(t) runs "x" on the test's t,
+// so "x" resumes after the Wait.
+//
+// known-miss: g is also called inside "y", so the check cannot place every
+// call of g in one function.
+func TestSavedGroupCalledFromTwoFunctions(t *testing.T) {
+	var wg sync.WaitGroup
+	g := func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	}
+	g(t)
+	t.Run("y", func(yt *testing.T) { g(yt) })
+	wg.Wait()
+}
+
+// TestParallelInLoopThenBreak leaks: the loop calls t.Parallel once, so "x"
+// resumes after the Wait.
+//
+// known-miss: the check counts a t.Parallel only outside any loop.
+func TestParallelInLoopThenBreak(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		for {
+			t.Parallel()
+			break
+		}
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestGroupHandedToPlainHelper leaks: callWith calls the group with the
+// test's t, so "x" resumes after the Wait.
+//
+// known-miss: the check does not follow the group into callWith.
+func TestGroupHandedToPlainHelper(t *testing.T) {
+	var wg sync.WaitGroup
+	callWith(t, func(gt *testing.T) {
 		gt.Run("x", func(t *testing.T) {
 			t.Parallel()
 			wg.Go(func() {})
