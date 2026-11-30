@@ -89,3 +89,171 @@ func TestCheckPluginSmokeFixtureFiresWholeProgramRules(t *testing.T) {
 		assert.Contains(t, got.stdout, code+":")
 	}
 }
+
+// partialSortFinding is the depfacts fixture's one TS-T02 finding in store:
+// Partial.Compare skips the raw field.
+const partialSortFinding = "store/store.go:16:27: TS-T02: this iterator yields map entries " +
+	"in a different order every run — pass it straight to slices.Sorted, or to " +
+	"slices.SortedFunc with a comparator that compares every field with cmp.Compare — see " +
+	"`tiger pattern sorted-map-output`\n"
+
+// TestCheckDependencyFactsReachPackageAlone covers a fact exported by a
+// dependency the run does not name.
+//
+// Goal: checking store alone accepts oid.OID.Compare as a comparator, because
+// tiger still learns from oid that it compares every field; oid.Partial.Compare,
+// which skips a field, is still flagged; and oid's own TS-T02 finding is not
+// reported, since oid is not in the run.
+func TestCheckDependencyFactsReachPackageAlone(t *testing.T) {
+	got := run(t, "check", "-C", "testdata/fixtures/depfacts", "./store")
+	assert.Equal(t, command.ExitFindings, got.code)
+	assert.Empty(t, got.stderr)
+	assert.Equal(t, partialSortFinding+"tiger: 1 blocking\n", got.stdout)
+}
+
+// TestCheckDependencyFactsMatchWholeRun covers the same fixture with the
+// dependency in the run.
+//
+// Goal: store's findings are the same as when store is checked alone, and
+// oid's own TS-T02 finding is reported now that oid is in the run.
+func TestCheckDependencyFactsMatchWholeRun(t *testing.T) {
+	got := run(t, "check", "-C", "testdata/fixtures/depfacts", "./oid", "./store")
+	assert.Equal(t, command.ExitFindings, got.code)
+	assert.Empty(t, got.stderr)
+	assert.Equal(t, "oid/oid.go:31:2: TS-T02: this loop appends to a slice while ranging "+
+		"over a map, and Go visits map entries in a different order every run, so the slice's "+
+		"order varies — range over slices.Sorted(maps.Keys(m)) instead — see "+
+		"`tiger pattern sorted-map-output`\n"+
+		partialSortFinding+"tiger: 2 blocking\n", got.stdout)
+}
+
+// TestCheckDependencyFactsReachSeveralImportsDeep covers a fact that needs
+// a fact from a dependency of a dependency.
+//
+// Goal: checking chain alone accepts wide.Wide.Compare as a comparator,
+// because tiger learns from raw that raw.Raw.Compare compares every field and
+// from wide that wide.Wide.Compare compares every field through it.
+func TestCheckDependencyFactsReachSeveralImportsDeep(t *testing.T) {
+	got := run(t, "check", "-C", "testdata/fixtures/depfacts", "./chain")
+	assert.Equal(t, command.ExitClean, got.code)
+	assert.Empty(t, got.stdout)
+	assert.Empty(t, got.stderr)
+}
+
+// looseSortFinding is the depfacts fixture's one TS-T02 finding in lookup's
+// tests: keys.Loose.Compare skips the name field.
+const looseSortFinding = "lookup/lookup_test.go:17:29: TS-T02: this iterator yields map " +
+	"entries in a different order every run — pass it straight to slices.Sorted, or to " +
+	"slices.SortedFunc with a comparator that compares every field with cmp.Compare — see " +
+	"`tiger pattern sorted-map-output`\n"
+
+// TestCheckDependencyFactsReachTestOnlyImport covers a dependency only a
+// package's test files import.
+//
+// Goal: checking lookup alone accepts keys.Key.Compare in lookup's tests and
+// still flags keys.Loose.Compare, which skips a field.
+func TestCheckDependencyFactsReachTestOnlyImport(t *testing.T) {
+	got := run(t, "check", "-C", "testdata/fixtures/depfacts", "./lookup")
+	assert.Equal(t, command.ExitFindings, got.code)
+	assert.Empty(t, got.stderr)
+	assert.Equal(t, looseSortFinding+"tiger: 1 blocking\n", got.stdout)
+}
+
+// TestCheckTestOnlyImportMatchesWholeRun covers the same fixture with the
+// test-only dependency in the run.
+//
+// Goal: lookup's findings are the same as when lookup is checked alone.
+func TestCheckTestOnlyImportMatchesWholeRun(t *testing.T) {
+	got := run(t, "check", "-C", "testdata/fixtures/depfacts", "./lookup", "./keys")
+	assert.Equal(t, command.ExitFindings, got.code)
+	assert.Empty(t, got.stderr)
+	assert.Equal(t, looseSortFinding+"tiger: 1 blocking\n", got.stdout)
+}
+
+// TestCheckDependencyTestFilesAreNotChecked covers a dependency's own test
+// files, which tiger reads only when the dependency is in the run.
+//
+// Goal: raw's internal test file draws TS-T12 when raw is checked, and
+// nothing when only wide, which imports raw, is checked.
+func TestCheckDependencyTestFilesAreNotChecked(t *testing.T) {
+	named := run(t, "check", "-C", "testdata/fixtures/depfacts", "./raw")
+	assert.Equal(t, command.ExitFindings, named.code)
+	assert.Empty(t, named.stderr)
+	assert.Equal(t, "raw/raw_test.go:1:9: TS-T12: this test file declares package raw, "+
+		"which gives it every unexported name — declare package raw_test and test through "+
+		"the exported API\n"+
+		"tiger: 1 blocking\n", named.stdout)
+
+	imported := run(t, "check", "-C", "testdata/fixtures/depfacts", "./wide")
+	assert.Equal(t, command.ExitClean, imported.code)
+	assert.Empty(t, imported.stdout)
+	assert.Empty(t, imported.stderr)
+}
+
+// TestCheckFinishStepIgnoresDependencyFacts covers the finish step with a
+// dependency that only a package's tests import.
+//
+// Goal: checking inv alone reports TS-A07 on inv.HeaderSize, because the
+// assertion lives in header, which is not in the run; checking both packages
+// is clean.
+func TestCheckFinishStepIgnoresDependencyFacts(t *testing.T) {
+	alone := run(t, "check", "-C", "testdata/fixtures/invariants", "./testimported/inv")
+	assert.Equal(t, command.ExitFindings, alone.code)
+	assert.Empty(t, alone.stderr)
+	assert.Equal(t, "testimported/inv/inv.go:7:7: TS-A07: invariant inv.HeaderSize is "+
+		"declared but no function outside _test.go files asserts it — add "+
+		"assert.Invariant(inv.HeaderSize, ...) where the property is established, or delete "+
+		"the declaration — see `tiger pattern ledger`\n"+
+		"tiger: 1 blocking\n", alone.stdout)
+
+	whole := run(t, "check", "-C", "testdata/fixtures/invariants", "./testimported/...")
+	assert.Equal(t, command.ExitClean, whole.code)
+	assert.Empty(t, whole.stdout)
+	assert.Empty(t, whole.stderr)
+}
+
+// internalTestFinding is the ledger package's one finding, which every run
+// naming ledger reports: its internal test file declares package ledger.
+const internalTestFinding = "ledger/internal_test.go:1:9: TS-T12: this test file declares " +
+	"package ledger, which gives it every unexported name — declare package ledger_test and " +
+	"test through the exported API\n"
+
+// TestCheckDependencyFactsReachExternalTestThroughHelper covers a helper that
+// an external test package imports and that imports the package under test.
+//
+// Goal: ledger has an internal test file, so go list rebuilds ledgertest for
+// ledger's tests under an ID with a " [ledger.test]" suffix. The external test
+// package still runs after ledgertest exports that Entry.Compare compares
+// every field, so sorting by it is accepted, with or without ledgertest in
+// the run, even though "ledger_test" sorts before "ledgertest".
+func TestCheckDependencyFactsReachExternalTestThroughHelper(t *testing.T) {
+	alone := run(t, "check", "-C", "testdata/fixtures/depfacts", "./ledger")
+	assert.Equal(t, command.ExitFindings, alone.code)
+	assert.Empty(t, alone.stderr)
+	assert.Equal(t, internalTestFinding+"tiger: 1 blocking\n", alone.stdout)
+
+	whole := run(t, "check", "-C", "testdata/fixtures/depfacts", "./ledger", "./ledgertest")
+	assert.Equal(t, alone, whole)
+}
+
+// spinLimitFinding is tuner's TS-S02 finding: tuning.Spins reaches the loop
+// limit of spin.Spin with no upper bound.
+const spinLimitFinding = "tuner/tuner.go:9:25: TS-S02: this value reaches a loop limit with " +
+	"no upper bound where it enters — clamp it there, for example min(x, xMax), or reject it " +
+	"with if x > xMax — see `tiger pattern clamped-limit`\n"
+
+// TestCheckDependencyLoopLimitReachesPackageAlone covers TS-S02 reading a
+// fact from a dependency the run does not name.
+//
+// Goal: checking tuner alone reports that tuning.Spins becomes spin.Spin's
+// loop limit unbounded, the same finding the run naming spin reports, since
+// tiger learns from spin that Spin's limit parameter bounds a loop.
+func TestCheckDependencyLoopLimitReachesPackageAlone(t *testing.T) {
+	alone := run(t, "check", "-C", "testdata/fixtures/depfacts", "./tuner")
+	assert.Equal(t, command.ExitFindings, alone.code)
+	assert.Empty(t, alone.stderr)
+	assert.Equal(t, spinLimitFinding+"tiger: 1 blocking\n", alone.stdout)
+
+	whole := run(t, "check", "-C", "testdata/fixtures/depfacts", "./tuner", "./spin")
+	assert.Equal(t, alone, whole)
+}

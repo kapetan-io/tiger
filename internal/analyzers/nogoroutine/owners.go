@@ -213,8 +213,11 @@ func (o *owners) waited(group *types.Var, sel *ast.SelectorExpr) bool {
 		query.failNowEnds = inPlace &&
 			(o.startWrittenIn(literal.body, sel) || o.subtestHolds(decl, literal.body, group))
 		query.outermostRun = nil
-		if inPlace && !query.failNowEnds {
-			query.outermostRun = o.outermostRunBelowHolder(decl, group, sel)
+		switch {
+		case inPlace && !query.failNowEnds:
+			query.outermostRun = o.chainBelowHolder(decl, group, sel).outermostRun
+		case !inPlace && !tryGo && !spanOf(literal.body).holds(group.Pos()):
+			query.outermostRun = o.outermostRunReaching(decl, group, sel, literal.body)
 		}
 		if unwaited, exits := o.uncovered(literal, query, always); exits && !unwaited {
 			return true
@@ -269,7 +272,7 @@ func (o *owners) followStart(
 ) startChain {
 	assert.Ok(spanOf(sel).inside(body), "followStart: the start is outside the body")
 	calls := map[ast.Expr]*ast.CallExpr{}
-	subtests := map[*ast.FuncLit]*ast.CallExpr{}
+	subtests := map[ast.Expr]*ast.CallExpr{}
 	ast.Inspect(body, func(node ast.Node) bool {
 		if call, ok := node.(*ast.CallExpr); ok {
 			calls[ast.Unparen(call.Fun)] = call
@@ -295,11 +298,12 @@ func (o *owners) followStart(
 		}
 		followed[around.literal] = true
 		called := o.inPlaceCalls(around, calls)
-		run := subtests[around.literal]
-		if crossing == crossSubtests && len(called) == 0 && run != nil {
-			called = []*ast.CallExpr{run}
-			if outermost == nil || around.literal.Pos() < outermost.Pos() {
-				outermost = around.literal
+		if crossing == crossSubtests && len(called) == 0 {
+			called = o.inPlaceCalls(around, subtests)
+			if len(called) > 0 {
+				if outermost == nil || around.literal.Pos() < outermost.Pos() {
+					outermost = around.literal
+				}
 			}
 		}
 		if len(called) == 0 {
@@ -313,15 +317,12 @@ func (o *owners) followStart(
 	return startChain{runs: runs, outermostRun: outermost}
 }
 
-func (o *owners) testRunBody(call *ast.CallExpr) *ast.FuncLit {
+func (o *owners) testRunBody(call *ast.CallExpr) ast.Expr {
 	run, isRun := o.testRunOf(call)
 	if !isRun {
 		return nil
 	}
-	if body, isLiteral := run.body.(*ast.FuncLit); isLiteral {
-		return body
-	}
-	return nil
+	return run.body
 }
 
 type testRun struct {
@@ -376,16 +377,30 @@ func (o *owners) subtestHolds(decl *ast.FuncDecl, body *ast.BlockStmt, group *ty
 	return found
 }
 
-func (o *owners) outermostRunBelowHolder(
-	decl *ast.FuncDecl, group *types.Var, sel *ast.SelectorExpr,
+func (o *owners) outermostRunReaching(
+	decl *ast.FuncDecl, group *types.Var, sel *ast.SelectorExpr, body *ast.BlockStmt,
 ) *ast.FuncLit {
+	chain := o.chainBelowHolder(decl, group, sel)
+	if chain.outermostRun == nil || len(chain.runs[body]) == 0 {
+		return nil
+	}
+	if !spanOf(body).inside(chain.outermostRun) {
+		return nil
+	}
+	o.startCalls[sel] = chain.runs
+	return chain.outermostRun
+}
+
+func (o *owners) chainBelowHolder(
+	decl *ast.FuncDecl, group *types.Var, sel *ast.SelectorExpr,
+) startChain {
 	holder := decl.Body
 	for _, node := range enclosingNodes(decl.Body, sel.Pos()) {
 		if literal, ok := node.(*ast.FuncLit); ok && spanOf(literal).holds(group.Pos()) {
 			holder = literal.Body
 		}
 	}
-	return o.followStart(holder, sel, crossSubtests).outermostRun
+	return o.followStart(holder, sel, crossSubtests)
 }
 
 type literalAround struct {

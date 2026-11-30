@@ -2288,7 +2288,6 @@ func TestGroupCallsParallelAfterSubtest(t *testing.T) {
 	wg.Wait()
 }
 
-
 // FuzzParallelTargetStarts leaks: the fuzz target calls t.Parallel, so each
 // seed runs after the body of the fuzz test returns, after its Wait.
 func FuzzParallelTargetStarts(f *testing.F) {

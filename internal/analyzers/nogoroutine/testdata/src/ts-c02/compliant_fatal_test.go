@@ -14,9 +14,11 @@
 // t.Fatal on a parent test, directly, in a literal it calls or from a nested
 // t.Run, ends the parent's path too, since t.Run stops its caller then, or the
 // test binary panics when a parallel subtest is in the chain. That
-// holds as well for a start inside a literal a t.Run body calls, for a group
-// declared above that body, when the test failed is declared before the first
-// t.Run body below the group's declaration.
+// holds as well when a t.Run body, for a group declared above it, reaches the
+// start through a literal it calls or a nested t.Run body, each t.Run body
+// written as the t.Run argument or saved to a local used only as that argument,
+// when the test failed is declared before the first t.Run body below the
+// group's declaration.
 package fixture
 
 import (
@@ -982,4 +984,74 @@ func TestLocalHoldsStartLiteralAndParentFatal(t *testing.T) {
 		}
 		run()
 	})
+}
+
+func TestStartInNestedSubtestThenParentFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		st.Run("y", func(*testing.T) {
+			wg.Go(work)
+		})
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+func TestStartInSavedNestedSubtestThenParentFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		y := func(*testing.T) { wg.Go(work) }
+		st.Run("y", y)
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+func TestSavedSubtestBodyStartsThenParentFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	body := func(st *testing.T) {
+		func() { wg.Go(work) }()
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}
+	t.Run("x", body)
+}
+
+func TestStartTwoSubtestsDownThenParentFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		st.Run("y", func(yt *testing.T) {
+			yt.Run("z", func(*testing.T) {
+				wg.Go(work)
+			})
+		})
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}
+
+func TestSavedSubtestBodyRunTwiceStartsThenParentFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	body := func(*testing.T) {
+		func() { wg.Go(work) }()
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	}
+	t.Run("x", body)
+	t.Run("x2", body)
 }
