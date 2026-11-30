@@ -897,32 +897,36 @@ on every success path. A start that a loop reaches again on a later pass needs a
 after that pass's start. A `Wait` on an earlier pass does not cover it, and a deferred
 `Wait` does.
 
-A start that runs in a `t.Run` body after the body calls `t.Parallel` runs only after the
-body of the test that called `t.Run` returns. The body is the `t.Run` argument or a local
-holding it, or any other literal that calls `t.Parallel` on its own `t` and is handed to
-another call. The body counts as calling `t.Parallel` before the start when it calls it
-in the ways listed below under "A body calls `t.Parallel` when", or in a literal called
-where it is written, at a point written before the point where the start runs, on any
-branch. The start runs where it is written, where the body calls in place the literal
-holding it or runs the subtest holding it, or, for a start in a deferred literal or in
-any literal the check cannot follow to its call, at the end of the body. A `Wait` waits
-for such a start when it is inside that body or in a literal the body runs. It also
-waits when it follows the `t.Run` of the subtest on whose `t` the parallel subtest was
-started, as long as that subtest's body is the `t.Run` argument or a local holding it
-and never calls `t.Parallel`, since its `t.Run` returns only once its parallel subtests
-finish. A `Wait` anywhere else, such as right after the parallel subtest's own `t.Run`
-or in a `defer`, does not count.
+A start that runs in a `t.Run` or `f.Fuzz` body after the body calls `t.Parallel` runs
+only after the body of the test that called `t.Run` returns. The check reads a start this
+way only when it can show the pause. The body is the `t.Run` or `f.Fuzz` argument, or a
+local holding it that the same function passes to `t.Run`, and every `t.Run` that may
+run it is called on a variable. The body counts as calling `t.Parallel` before the start
+when it calls it in the ways listed below under "A body calls `t.Parallel` when", or in
+a literal called where it is written, at a point written before the point where the
+start runs, on a branch that does not return after it. The start runs where it is
+written, where the body calls in place the literal holding it or runs the subtest
+holding it, or, for a start in a deferred literal or in any literal the check cannot
+follow to its call, at the end of the body. A `Wait` waits for such a start when it is
+inside that body or in a literal the body runs. It also waits when it follows the
+`t.Run` of the subtest on whose `t` the parallel subtest was started, as long as that
+subtest's body never calls `t.Parallel`, since its `t.Run` returns only once its
+parallel subtests finish. A `Wait` anywhere else, such as right after the parallel
+subtest's own `t.Run` or in a `defer`, does not count. When the test also waits on the
+group in `t.Cleanup`, or the check cannot show the pause, the start is read as if the
+body ran before `t.Run` returned, so a `Wait` after `t.Run` counts.
 
-Three shapes read this way are expected false positives. A `Wait` in the `t.Cleanup` of
-the test that called `t.Run` runs after its parallel subtests finish (ENG-1071). A
-`t.Parallel` on a branch that returns before the start is still read as reached before
-it. A parallel subtest that its parent body does not start with its own `t.Run` call on
-its `t`, such as one started through a slice element or by handing the body to a
-function, makes no `Wait` outside its body count. Three shapes are not caught. One is a
-start written before `t.Parallel` that a later pass of a loop reaches after an earlier
-pass called it. Another is a `t.Parallel` in a literal held by a local and called before
-the start. The last is a group in a struct field, which an exported method that waits
-on it satisfies wherever it is called.
+A `Wait` in the `t.Cleanup` of the test that called `t.Run`, with no other `Wait`, is an
+expected false positive: it runs after the parallel subtests finish, but a `Wait` in
+`t.Cleanup` never counts (ENG-1071). These are not caught:
+- a parallel body handed to a function that runs it with `t.Run`;
+- a subtest run through a slice element, or a `t.Parallel` called through a slice
+  element, a field, a type assertion or a method value;
+- a start written before `t.Parallel` that a later pass of a loop reaches after an
+  earlier pass called it;
+- a `t.Parallel` in a literal held by a local and called before the start;
+- a group in a struct field, which an exported method that waits on it satisfies
+  wherever it is called.
 
 A `Wait` may sit in a literal that a call after the start runs before it returns. It
 counts when the literal waits on every one of its own success paths. Such a call is a

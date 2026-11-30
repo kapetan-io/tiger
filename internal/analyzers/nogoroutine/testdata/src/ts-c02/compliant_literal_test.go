@@ -12,7 +12,8 @@
 // after the t.Run of a subtest that never calls t.Parallel and on whose t the
 // parallel subtest was started, since that t.Run returns only once its
 // parallel subtests finish; a Go that runs before the subtest calls t.Parallel
-// is waited after its t.Run.
+// is waited after its t.Run, and so is one in a body the check cannot show
+// pauses, or in a test that also waits in t.Cleanup.
 package fixture
 
 import (
@@ -1813,5 +1814,89 @@ func TestParallelOnSliceElementInPlainLiteral(t *testing.T) {
 		wg.Go(func() {})
 	}
 	start()
+	wg.Wait()
+}
+
+// TestParallelSubtestOnIndexedRunner runs "y" on the t of "x" through a slice,
+// and t.Run("x") returns only after "y" finishes. The check cannot tell which
+// t the slice holds, so it reads t.Run("y") as finished when it returns.
+func TestParallelSubtestOnIndexedRunner(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		runners := []*testing.T{st}
+		runners[0].Run("y", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestParallelOnReturningBranchBeforeStart calls t.Parallel only on a branch
+// that returns before the start, so the start runs before t.Run("x") returns.
+func TestParallelOnReturningBranchBeforeStart(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		if testing.Short() {
+			t.Parallel()
+			return
+		}
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestHandedParallelSubtestWaitedAfterPlainParent hands the body to runCase,
+// which runs it on the t of "x". "x" never calls t.Parallel, so t.Run("x")
+// returns after the subtest finishes.
+func TestHandedParallelSubtestWaitedAfterPlainParent(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		runCase(st, func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+func callWith(t *testing.T, body func(*testing.T)) { body(t) }
+
+// TestParallelLiteralHandedToCaller hands the literal to callWith, which calls
+// it with the t of "x", so it runs before the Wait in "x".
+func TestParallelLiteralHandedToCaller(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		callWith(st, func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+		wg.Wait()
+	})
+}
+
+// TestSavedParallelBodyRunInGroup runs a body saved outside "group" on the t
+// of "group", which never calls t.Parallel, so t.Run("group") returns after
+// "x" finishes.
+func TestSavedParallelBodyRunInGroup(t *testing.T) {
+	var wg sync.WaitGroup
+	body := func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	}
+	t.Run("group", func(t *testing.T) { t.Run("x", body) })
+	wg.Wait()
+}
+
+// TestParallelSubtestWaitedAfterRunAndInCleanup waits right after t.Run("x"),
+// which returns before "x" starts, and again in t.Cleanup, which runs after
+// "x" finishes.
+func TestParallelSubtestWaitedAfterRunAndInCleanup(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Cleanup(wg.Wait)
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	})
 	wg.Wait()
 }

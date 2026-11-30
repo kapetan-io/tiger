@@ -5,7 +5,8 @@
 // the check does not see, a called literal's error is dropped in a way the
 // check reads as handling it, a deferred call's argument waits before the
 // start, a loop's later pass reaches a start written before t.Parallel, a
-// literal held by a local calls t.Parallel before the start, or a group in a
+// literal held by a local calls t.Parallel before the start, a parallel body
+// is handed to a function that runs it with t.Run, or a group in a
 // struct field is waited by an exported method that runs before a parallel
 // subtest resumes.
 package fixture
@@ -504,6 +505,38 @@ func TestParallelInSavedLiteralBeforeStart(t *testing.T) {
 	t.Run("x", func(t *testing.T) {
 		mark := func() { t.Parallel() }
 		mark()
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestHandedToRunnerStarts leaks: runCase runs the body as a
+// parallel subtest of "x", which resumes only after the body of "x" returns,
+// after its Wait.
+//
+// known-miss: the check does not follow runCase to its t.Run, so it reads the
+// body as called before the Wait.
+func TestParallelSubtestHandedToRunnerStarts(t *testing.T) {
+	t.Run("x", func(st *testing.T) {
+		var wg sync.WaitGroup
+		runCase(st, func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+		wg.Wait()
+	})
+}
+
+// TestParallelSubtestRunThroughSliceStarts leaks: "x" runs on the test's own t
+// and calls t.Parallel, so it starts after the Wait.
+//
+// known-miss: the check cannot tell which t the slice holds, so it reads the
+// body as run before t.Run returns.
+func TestParallelSubtestRunThroughSliceStarts(t *testing.T) {
+	var wg sync.WaitGroup
+	runners := []*testing.T{t}
+	runners[0].Run("x", func(t *testing.T) {
+		t.Parallel()
 		wg.Go(func() {})
 	})
 	wg.Wait()

@@ -337,6 +337,14 @@ func (o *owners) testRunOf(call *ast.CallExpr) (testRun, bool) {
 	return testRun{selector: selector, body: ast.Unparen(call.Args[1])}, true
 }
 
+func (o *owners) fuzzOf(call *ast.CallExpr) (testRun, bool) {
+	selector, isSelector := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !isSelector || len(call.Args) != 1 || o.calleeName(selector) != "(*testing.F).Fuzz" {
+		return testRun{}, false
+	}
+	return testRun{selector: selector, body: ast.Unparen(call.Args[0])}, true
+}
+
 func (o *owners) mayHold(body ast.Expr, literal *ast.FuncLit) bool {
 	if body == literal {
 		return true
@@ -477,7 +485,7 @@ func (o *owners) literalsAround(
 			continue
 		}
 		around = append(around, function{decl: decl, typ: literal.Type, body: literal.Body})
-		paused = o.pauseOf(decl, literal, sel)
+		paused = o.pauseOf(decl, literal, group, sel)
 	}
 	return around, paused.parallel
 }
@@ -500,35 +508,76 @@ func (o *owners) pauseEndsAt(paused pause, decl *ast.FuncDecl, literal *ast.Func
 	return true
 }
 
-func (o *owners) pauseOf(decl *ast.FuncDecl, literal *ast.FuncLit, sel *ast.SelectorExpr) pause {
-	if !o.callsParallelBefore(literal, sel) {
+func (o *owners) pauseOf(
+	decl *ast.FuncDecl, literal *ast.FuncLit, group *types.Var, sel *ast.SelectorExpr,
+) pause {
+	if !o.callsParallelBefore(literal, sel) || o.cleanupWaits(decl, group) {
 		return pause{}
 	}
-	runs := o.testRunsOf(decl, literal)
-	if len(runs) == 0 && !o.handedOff(decl, literal) {
-		return pause{}
-	}
-	return pause{parallel: true, runs: runs}
+	return o.provenPause(decl, literal)
 }
 
 func (o *owners) pauseOfRunner(decl *ast.FuncDecl, literal *ast.FuncLit) pause {
 	if !o.callsParallel(literal) {
 		return pause{}
 	}
-	return pause{parallel: true, runs: o.testRunsOf(decl, literal)}
+	return o.provenPause(decl, literal)
 }
 
-func (o *owners) handedOff(decl *ast.FuncDecl, literal *ast.FuncLit) bool {
-	handed := false
+func (o *owners) provenPause(decl *ast.FuncDecl, literal *ast.FuncLit) pause {
+	runs := o.testRunsOf(decl, literal)
+	home := functionAround(decl, literal)
+	proven := len(runs) > 0 && !slices.ContainsFunc(runs, func(run *ast.SelectorExpr) bool {
+		resolved := o.promoted(run) || o.unalias(o.index.Object(run.X), run) != nil
+		return !resolved || functionAround(decl, run) != home
+	})
+	if !proven {
+		return pause{}
+	}
+	return pause{parallel: true, runs: runs}
+}
+
+func functionAround(decl *ast.FuncDecl, node ast.Node) ast.Node {
+	var around ast.Node = decl
+	ast.Inspect(decl.Body, func(inner ast.Node) bool {
+		if inner == nil || inner == node || inner.Pos() > node.Pos() || node.End() > inner.End() {
+			return false
+		}
+		if literal, ok := inner.(*ast.FuncLit); ok {
+			around = literal
+		}
+		return true
+	})
+	return around
+}
+
+func (o *owners) cleanupWaits(decl *ast.FuncDecl, group *types.Var) bool {
+	found := false
 	ast.Inspect(decl.Body, func(node ast.Node) bool {
-		if call, ok := node.(*ast.CallExpr); ok && !handed {
-			handed = slices.ContainsFunc(call.Args, func(arg ast.Expr) bool {
-				return o.mayHold(ast.Unparen(arg), literal)
+		call, ok := node.(*ast.CallExpr)
+		if !ok || found {
+			return !found
+		}
+		selector, isSelector := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+		if isSelector && o.calleeName(selector) == "(*testing.common).Cleanup" {
+			found = slices.ContainsFunc(call.Args, func(arg ast.Expr) bool {
+				return o.reaches(arg, group)
 			})
 		}
-		return !handed
+		return !found
 	})
-	return handed
+	return found
+}
+
+func (o *owners) reaches(node ast.Node, group *types.Var) bool {
+	found := false
+	ast.Inspect(node, func(inner ast.Node) bool {
+		if ident, ok := inner.(*ast.Ident); ok && o.index.Object(ident) == group {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 func (o *owners) callsParallelBefore(literal *ast.FuncLit, sel *ast.SelectorExpr) bool {
@@ -554,8 +603,47 @@ func (o *owners) callsParallelBefore(literal *ast.FuncLit, sel *ast.SelectorExpr
 func (o *owners) callsParallelIn(body *ast.BlockStmt, sites []span, subtest *types.Var) bool {
 	return o.callsIn(body, func(call *ast.CallExpr) bool {
 		after := slices.ContainsFunc(sites, func(site span) bool { return call.End() <= site.from })
-		return after && o.marksParallel(call, subtest, searched{})
+		return after && !returnsAfter(body, call) && o.marksParallel(call, subtest, searched{})
 	})
+}
+
+func returnsAfter(body *ast.BlockStmt, call *ast.CallExpr) bool {
+	returns := false
+	ast.Inspect(body, func(node ast.Node) bool {
+		if node == nil || returns || node.Pos() > call.Pos() || call.End() > node.End() {
+			return false
+		}
+		var branch []ast.Stmt
+		switch block := node.(type) {
+		case *ast.BlockStmt:
+			if block != body {
+				branch = block.List
+			}
+		case *ast.CaseClause:
+			branch = block.Body
+		case *ast.CommClause:
+			branch = block.Body
+		}
+		returns = slices.ContainsFunc(branch, func(stmt ast.Stmt) bool {
+			return stmt.Pos() > call.End() && returnsIn(stmt)
+		})
+		return !returns
+	})
+	return returns
+}
+
+func returnsIn(stmt ast.Stmt) bool {
+	found := false
+	ast.Inspect(stmt, func(node ast.Node) bool {
+		switch node.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 func (o *owners) testRunsOf(decl *ast.FuncDecl, literal *ast.FuncLit) []*ast.SelectorExpr {
@@ -567,6 +655,9 @@ func (o *owners) testRunsOf(decl *ast.FuncDecl, literal *ast.FuncLit) []*ast.Sel
 		}
 		if run, isRun := o.testRunOf(call); isRun && o.mayHold(run.body, literal) {
 			runs = append(runs, run.selector)
+		}
+		if fuzz, isFuzz := o.fuzzOf(call); isFuzz && o.mayHold(fuzz.body, literal) {
+			runs = append(runs, fuzz.selector)
 		}
 		return true
 	})
