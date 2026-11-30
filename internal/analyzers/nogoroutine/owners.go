@@ -511,7 +511,10 @@ func (o *owners) pauseEndsAt(paused pause, decl *ast.FuncDecl, literal *ast.Func
 func (o *owners) pauseOf(
 	decl *ast.FuncDecl, literal *ast.FuncLit, group *types.Var, sel *ast.SelectorExpr,
 ) pause {
-	if !o.callsParallelBefore(literal, sel) || o.cleanupWaits(decl, group) {
+	if !o.callsParallel(literal) || !o.callsParallelBefore(literal, sel) {
+		return pause{}
+	}
+	if o.cleanupWaits(decl, group) {
 		return pause{}
 	}
 	return o.provenPause(decl, literal)
