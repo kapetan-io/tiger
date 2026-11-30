@@ -8,7 +8,8 @@
 // literal held by a local calls t.Parallel before the start, a parallel body
 // is handed to a function that runs it with t.Run, a parallel literal is
 // handed to a function that calls it with a subtest's t, a t.Parallel sits on
-// a branch that returns after it, or a group in a
+// a branch that returns after it, a group or a literal holding a parallel
+// subtest escapes the uses the check follows, or a group in a
 // struct field is waited by an exported method that runs before a parallel
 // subtest resumes.
 package fixture
@@ -594,5 +595,190 @@ func TestParallelOnBranchThenDeadReturn(t *testing.T) {
 			wg.Go(func() {})
 		}
 	})
+	wg.Wait()
+}
+
+// TestParallelSubtestCleanupWaitsInSibling leaks: the t.Cleanup is registered
+// on sibling "y", which ends before "x" resumes, so its Wait runs first.
+//
+// known-miss: the group is handed to t.Cleanup as a method value, so the check
+// cannot place that Wait and reads "x" as run before t.Run("x") returns.
+func TestParallelSubtestCleanupWaitsInSibling(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	})
+	t.Run("y", func(t *testing.T) {
+		t.Cleanup(wg.Wait)
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestGroupAddressTaken leaks: the Wait after t.Run("x") runs
+// before "x" resumes, and nothing else waits.
+//
+// known-miss: the group's address is taken, and the check cannot tell a bare
+// &wg from one handed to a helper that waits later, so it reads "x" as run
+// before t.Run("x") returns.
+func TestParallelSubtestGroupAddressTaken(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Cleanup(func() { _ = &wg })
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+func forEachBackend(t *testing.T, body func(*testing.T)) {
+	t.Run("backend", func(t *testing.T) {
+		t.Parallel()
+		body(t)
+	})
+}
+
+// TestBodyRunInParallelWrapper leaks: forEachBackend runs the body inside a
+// parallel subtest, which resumes after the Wait.
+//
+// known-miss: the check does not follow the body into forEachBackend.
+func TestBodyRunInParallelWrapper(t *testing.T) {
+	var wg sync.WaitGroup
+	forEachBackend(t, func(t *testing.T) {
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestHandedGroupItselfParallel leaks: "group" calls t.Parallel, so it
+// resumes after the Wait, and "x" with it.
+//
+// known-miss: the group is handed to runCase, which the check does not
+// follow, so it reads the group as run before runCase returns.
+func TestHandedGroupItselfParallel(t *testing.T) {
+	var wg sync.WaitGroup
+	runCase(t, func(gt *testing.T) {
+		gt.Parallel()
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestSavedGroupCalledAndHanded leaks: g(t) runs "x" on the test's t, so "x"
+// resumes after the Wait.
+//
+// known-miss: g is also handed to runCase, so the check cannot place every
+// call of g and reads "x" as run before g returns.
+func TestSavedGroupCalledAndHanded(t *testing.T) {
+	var wg sync.WaitGroup
+	g := func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	}
+	g(t)
+	runCase(t, g)
+	wg.Wait()
+}
+
+// TestSavedGroupAssignedTwice leaks the same way as
+// TestSavedGroupCalledAndHanded.
+//
+// known-miss: g is assigned twice, which the check does not follow.
+func TestSavedGroupAssignedTwice(t *testing.T) {
+	var wg sync.WaitGroup
+	g := func(*testing.T) {}
+	g = func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	}
+	g(t)
+	wg.Wait()
+}
+
+// TestSavedGroupInSlice leaks the same way, through a slice element.
+//
+// known-miss: the check does not follow a literal stored in a slice.
+func TestSavedGroupInSlice(t *testing.T) {
+	var wg sync.WaitGroup
+	groups := []func(*testing.T){func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	}}
+	groups[0](t)
+	wg.Wait()
+}
+
+// TestSavedGroupInStruct leaks the same way, through a struct field.
+//
+// known-miss: the check does not follow a literal stored in a field.
+func TestSavedGroupInStruct(t *testing.T) {
+	var wg sync.WaitGroup
+	holder := struct{ run func(*testing.T) }{run: func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	}}
+	holder.run(t)
+	wg.Wait()
+}
+
+// TestSavedGroupReturned leaks the same way, through a literal a literal
+// returns.
+//
+// known-miss: the check does not follow a returned literal.
+func TestSavedGroupReturned(t *testing.T) {
+	var wg sync.WaitGroup
+	make := func() func(*testing.T) {
+		return func(gt *testing.T) {
+			gt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}
+	}
+	make()(t)
+	wg.Wait()
+}
+
+// TestSavedGroupSentOnChannel leaks the same way, through a channel.
+//
+// known-miss: the check does not follow a literal sent on a channel.
+func TestSavedGroupSentOnChannel(t *testing.T) {
+	var wg sync.WaitGroup
+	groups := make(chan func(*testing.T), 1)
+	groups <- func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	}
+	(<-groups)(t)
+	wg.Wait()
+}
+
+// TestSavedGroupAddressTaken leaks the same way.
+//
+// known-miss: the address of g is taken, so the check cannot place every call
+// of g.
+func TestSavedGroupAddressTaken(t *testing.T) {
+	var wg sync.WaitGroup
+	g := func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	}
+	run := &g
+	(*run)(t)
 	wg.Wait()
 }

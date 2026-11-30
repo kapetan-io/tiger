@@ -1961,3 +1961,102 @@ func TestSavedGroupRunThroughHelperWaited(t *testing.T) {
 	runCase(t, group)
 	wg.Wait()
 }
+
+// TestParallelSubtestCleanupWaitsThroughHelper waits in t.Cleanup through
+// waitAll, which runs after "x" finishes. The group's address is handed to a
+// function, so the check reads "x" as run before t.Run("x") returns.
+func TestParallelSubtestCleanupWaitsThroughHelper(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Cleanup(func() { waitAll(&wg) })
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestCleanupWaitsThroughLocal waits in t.Cleanup through a
+// local the check cannot follow into t.Cleanup.
+func TestParallelSubtestCleanupWaitsThroughLocal(t *testing.T) {
+	var wg sync.WaitGroup
+	stop := func() { wg.Wait() }
+	t.Cleanup(stop)
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+func registerWait(t *testing.T, wg *sync.WaitGroup) { t.Cleanup(wg.Wait) }
+
+// TestParallelSubtestCleanupRegisteredByHelper has registerWait add the
+// t.Cleanup that waits.
+func TestParallelSubtestCleanupRegisteredByHelper(t *testing.T) {
+	var wg sync.WaitGroup
+	registerWait(t, &wg)
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestGroupCleanupWaitsThroughHelper is
+// TestParallelSubtestCleanupWaitsThroughHelper inside "group".
+func TestGroupCleanupWaitsThroughHelper(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(gt *testing.T) {
+		gt.Cleanup(func() { waitAll(&wg) })
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestSavedGroupCalledInPlainGroup calls g with the t of "group", which never
+// calls t.Parallel, so t.Run("group") returns after "x" finishes. The check
+// cannot place the call of g, which sits in another literal than g, so it
+// reads "x" as run before g returns.
+func TestSavedGroupCalledInPlainGroup(t *testing.T) {
+	var wg sync.WaitGroup
+	g := func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	}
+	t.Run("group", func(t *testing.T) { g(t) })
+	wg.Wait()
+}
+
+// TestDeclaredGroupCalledInPlainGroup is TestSavedGroupCalledInPlainGroup
+// with var g.
+func TestDeclaredGroupCalledInPlainGroup(t *testing.T) {
+	var wg sync.WaitGroup
+	var g = func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	}
+	t.Run("group", func(t *testing.T) { g(t) })
+	wg.Wait()
+}
+
+// TestGroupCalledInPlaceInPlainGroup calls the literal where it is written,
+// with the t of "group", so "x" is a subtest of "group".
+func TestGroupCalledInPlaceInPlainGroup(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(t *testing.T) {
+		func(gt *testing.T) {
+			gt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}(t)
+	})
+	wg.Wait()
+}

@@ -2342,32 +2342,6 @@ func TestParallelSubtestSiblingFatalsParent(t *testing.T) {
 	})
 }
 
-// TestParallelSubtestCleanupWaitsInSibling leaks: the t.Cleanup is registered
-// on sibling "y", which ends before "x" resumes, so its Wait runs first.
-func TestParallelSubtestCleanupWaitsInSibling(t *testing.T) {
-	var wg sync.WaitGroup
-	t.Run("x", func(t *testing.T) {
-		t.Parallel()
-		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
-	})
-	t.Run("y", func(t *testing.T) {
-		t.Cleanup(wg.Wait)
-	})
-	wg.Wait()
-}
-
-// TestParallelSubtestCleanupTakesGroup leaks: the t.Cleanup only names the
-// group, and the Wait after t.Run("x") runs before "x" resumes.
-func TestParallelSubtestCleanupTakesGroup(t *testing.T) {
-	var wg sync.WaitGroup
-	t.Cleanup(func() { _ = &wg })
-	t.Run("x", func(t *testing.T) {
-		t.Parallel()
-		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
-	})
-	wg.Wait()
-}
-
 // TestParallelStartOnReturningBranch leaks: "x" calls t.Parallel first, so
 // the branch that starts the Go and returns runs after the Wait.
 func TestParallelStartOnReturningBranch(t *testing.T) {
