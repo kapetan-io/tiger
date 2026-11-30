@@ -212,12 +212,12 @@ finish step)
 
 **Per-package rule**:
 A custom rule decided entirely inside one `go/analysis` pass over one package, reading facts its
-dependencies exported. Every rule before ENG-152.
+dependencies in the main modules exported, whether or not the run names them. Every rule before ENG-152.
 
 **Finish step**:
 The driver's call, once after every package has been visited, to each registered finish
-function with every loaded package and every fact its analyzer exported. Driver policy, not
-analyzer code: golangci-lint and `analysistest` have no equivalent.
+function with every package the run names and every fact its analyzer exported from them.
+Driver policy, not analyzer code: golangci-lint and `analysistest` have no equivalent.
 _Avoid_: post-pass, module pass
 
 **Invariant const**:
