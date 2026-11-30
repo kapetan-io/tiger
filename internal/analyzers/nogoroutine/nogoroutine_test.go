@@ -98,20 +98,24 @@ import (
 // that runs in a t.Run or f.Fuzz body after the body calls t.Parallel starts
 // after the body of the test that called t.Run returns. Only a Wait in that
 // body, in a literal it runs, or after the t.Run of a subtest that never calls
-// t.Parallel and on whose t the parallel subtest was started counts
+// t.Parallel and on whose t the parallel subtest was started counts, and a
+// literal on that t handed to a function, such as a helper that runs it with
+// t.Run, is read as run before the call returns
 // (compliant_literal_test.go, failure_literal_test.go). Where the check cannot
 // show the pause (a body handed to a function, a subtest run through a slice
 // element, a t.Parallel on a branch that returns first, a group also waited in
-// t.Cleanup), it reads the body as run before t.Run returns
-// (compliant_literal_test.go). A Wait in that test's t.Cleanup alone is an
-// expected false positive (failure_literal_test.go, ENG-1071). A Go
+// a t.Cleanup registered in or around the parallel body), it reads the body as
+// run before t.Run returns (compliant_literal_test.go). A Wait in that test's
+// t.Cleanup alone is an expected false positive (failure_literal_test.go,
+// ENG-1071). A Go
 // inside a literal that runs after the outer Wait or alongside it (a saved
 // literal called later that is also handed to another call or holds a TryGo,
 // a deferred or t.Cleanup literal, another group's goroutine), a loop pass
 // that reaches a Go written before t.Parallel after an earlier pass called it,
 // a t.Parallel the check does not see, such as one in another package's
 // helper or in a literal held by a local, a parallel body handed to a function
-// that runs it with t.Run,
+// that runs it with t.Run, a parallel literal handed to a function that calls it
+// with a subtest's t, a t.Parallel on a branch that returns after it,
 // a group in a struct field waited by an exported method before a parallel
 // subtest resumes, a
 // t.Fatal that skips the Wait, and a literal

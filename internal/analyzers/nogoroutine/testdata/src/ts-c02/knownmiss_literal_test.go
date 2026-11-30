@@ -6,7 +6,9 @@
 // check reads as handling it, a deferred call's argument waits before the
 // start, a loop's later pass reaches a start written before t.Parallel, a
 // literal held by a local calls t.Parallel before the start, a parallel body
-// is handed to a function that runs it with t.Run, or a group in a
+// is handed to a function that runs it with t.Run, a parallel literal is
+// handed to a function that calls it with a subtest's t, a t.Parallel sits on
+// a branch that returns after it, or a group in a
 // struct field is waited by an exported method that runs before a parallel
 // subtest resumes.
 package fixture
@@ -538,6 +540,59 @@ func TestParallelSubtestRunThroughSliceStarts(t *testing.T) {
 	runners[0].Run("x", func(t *testing.T) {
 		t.Parallel()
 		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestParallelLiteralHandedToCallerWaitedAfterParent leaks: callWith calls
+// the literal with the t of "x", so "x" turns parallel and resumes after
+// the test's body, after the Wait.
+//
+// known-miss: the check cannot show what callWith does with the literal, so
+// it reads the literal as run before t.Run("x") returns.
+func TestParallelLiteralHandedToCallerWaitedAfterParent(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		callWith(st, func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestParallelOnReturningBranch leaks: the branch calls t.Parallel, starts
+// the Go and returns, so "x" resumes after the Wait.
+//
+// known-miss: the check reads a t.Parallel on a branch that returns after it
+// as maybe skipped, and so reads "x" as run before t.Run("x") returns.
+func TestParallelOnReturningBranch(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		if !testing.Short() {
+			t.Parallel()
+			wg.Go(func() {})
+			return
+		}
+	})
+	wg.Wait()
+}
+
+// TestParallelOnBranchThenDeadReturn leaks: the return after t.Parallel
+// never runs.
+//
+// known-miss: the check does not know the branch is dead, so it reads the
+// t.Parallel the same as in TestParallelOnReturningBranch.
+func TestParallelOnBranchThenDeadReturn(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		if !testing.Short() {
+			t.Parallel()
+			if false {
+				return
+			}
+			wg.Go(func() {})
+		}
 	})
 	wg.Wait()
 }

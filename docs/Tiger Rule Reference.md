@@ -908,18 +908,29 @@ start runs, on a branch that does not return after it. The start runs where it i
 written, where the body calls in place the literal holding it or runs the subtest
 holding it, or, for a start in a deferred literal or in any literal the check cannot
 follow to its call, at the end of the body. A `Wait` waits for such a start when it is
-inside that body or in a literal the body runs. It also waits when it follows the
-`t.Run` of the subtest on whose `t` the parallel subtest was started, as long as that
-subtest's body never calls `t.Parallel`, since its `t.Run` returns only once its
-parallel subtests finish. A `Wait` anywhere else, such as right after the parallel
-subtest's own `t.Run` or in a `defer`, does not count. When the test also waits on the
-group in `t.Cleanup`, or the check cannot show the pause, the start is read as if the
-body ran before `t.Run` returned, so a `Wait` after `t.Run` counts.
+inside that body or in a literal the body runs. The pause ends at the literal whose
+parameter is the `t` the parallel subtest was started on. When that literal is a
+`t.Run` or `f.Fuzz` body in the same function, a `Wait` after that `t.Run` counts,
+as long as the literal never calls `t.Parallel`, since its `t.Run` returns only once
+its parallel subtests finish. When that literal is handed to any other function, the
+check cannot tell whether the function runs it with `t.Run`, so it reads the literal as
+run before that call returns, and a `Wait` after the call counts. When that literal is
+called where it is written, or through a local that is only ever called, it returns
+before the parallel subtest starts, and the pause goes on to the literal around it. A
+`Wait` anywhere else, such as right after the parallel subtest's own `t.Run` or in a
+`defer`, does not count. When the check cannot show the pause, or when a `t.Cleanup`
+registered in the parallel body or in a function around it has an argument that calls
+or names the group's `Wait`, the start is read as if the body ran before `t.Run`
+returned, so a `Wait` after `t.Run` counts. A `t.Cleanup` in a sibling subtest, or one
+that only names the group without its `Wait`, does not count.
 
 A `Wait` in the `t.Cleanup` of the test that called `t.Run`, with no other `Wait`, is an
 expected false positive: it runs after the parallel subtests finish, but a `Wait` in
 `t.Cleanup` never counts (ENG-1071). These are not caught:
-- a parallel body handed to a function that runs it with `t.Run`;
+- a parallel body handed to a function that runs it with `t.Run`, and a literal handed
+  to a function that calls it with a subtest's `t`, which then calls `t.Parallel`;
+- a `t.Parallel` on a branch that returns after it, or before an `if false { return }`
+  on its branch;
 - a subtest run through a slice element, or a `t.Parallel` called through a slice
   element, a field, a type assertion or a method value;
 - a start written before `t.Parallel` that a later pass of a loop reaches after an

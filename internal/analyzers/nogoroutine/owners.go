@@ -492,7 +492,7 @@ func (o *owners) literalsAround(
 			around = nil
 			continue
 		}
-		if paused.parallel && !o.pauseEndsAt(paused, decl, literal) {
+		if paused.parallel && !o.pauseEndsAt(paused, decl, literal, parent) {
 			continue
 		}
 		if paused.parallel {
@@ -510,9 +510,11 @@ type pause struct {
 	runs     []*ast.SelectorExpr
 }
 
-func (o *owners) pauseEndsAt(paused pause, decl *ast.FuncDecl, literal *ast.FuncLit) bool {
+func (o *owners) pauseEndsAt(
+	paused pause, decl *ast.FuncDecl, literal *ast.FuncLit, parent ast.Node,
+) bool {
 	subtest := o.subtestOf(literal)
-	if subtest == nil || len(paused.runs) == 0 || len(o.testRunsOf(decl, literal)) == 0 {
+	if subtest == nil || len(paused.runs) == 0 {
 		return false
 	}
 	for _, run := range paused.runs {
@@ -520,7 +522,56 @@ func (o *owners) pauseEndsAt(paused pause, decl *ast.FuncDecl, literal *ast.Func
 			return false
 		}
 	}
-	return true
+	return len(o.testRunsOf(decl, literal)) > 0 || !o.calledPlain(decl, literal, parent)
+}
+
+func (o *owners) calledPlain(decl *ast.FuncDecl, literal *ast.FuncLit, parent ast.Node) bool {
+	var name *ast.Ident
+	switch outer := parent.(type) {
+	case *ast.CallExpr:
+		return ast.Unparen(outer.Fun) == literal
+	case *ast.AssignStmt:
+		if i := slices.IndexFunc(outer.Rhs, func(value ast.Expr) bool {
+			return ast.Unparen(value) == literal
+		}); i >= 0 && len(outer.Lhs) == len(outer.Rhs) {
+			if ident, isIdent := outer.Lhs[i].(*ast.Ident); isIdent {
+				name = ident
+			}
+		}
+	case *ast.ValueSpec:
+		if i := slices.IndexFunc(outer.Values, func(value ast.Expr) bool {
+			return ast.Unparen(value) == literal
+		}); i >= 0 && len(outer.Names) == len(outer.Values) {
+			name = outer.Names[i]
+		}
+	}
+	if name == nil {
+		return false
+	}
+	local := o.index.Object(name)
+	return local != nil && o.onlyCalled(decl, local)
+}
+
+func (o *owners) onlyCalled(decl *ast.FuncDecl, local *types.Var) bool {
+	callees := map[*ast.Ident]bool{}
+	ast.Inspect(decl.Body, func(node ast.Node) bool {
+		if call, ok := node.(*ast.CallExpr); ok {
+			if ident, isIdent := ast.Unparen(call.Fun).(*ast.Ident); isIdent {
+				callees[ident] = true
+			}
+		}
+		return true
+	})
+	plain := true
+	ast.Inspect(decl.Body, func(node ast.Node) bool {
+		ident, ok := node.(*ast.Ident)
+		if ok && o.index.Object(ident) == local && !callees[ident] &&
+			o.pass.TypesInfo.Defs[ident] == nil {
+			plain = false
+		}
+		return plain
+	})
+	return plain
 }
 
 func (o *owners) pauseOf(
@@ -529,7 +580,7 @@ func (o *owners) pauseOf(
 	if !o.callsParallel(literal) || !o.callsParallelBefore(literal, sel) {
 		return pause{}
 	}
-	if o.cleanupWaits(decl, group) {
+	if o.cleanupWaits(decl, literal, group) {
 		return pause{}
 	}
 	return o.provenPause(decl, literal)
@@ -569,7 +620,7 @@ func functionAround(decl *ast.FuncDecl, node ast.Node) ast.Node {
 	return around
 }
 
-func (o *owners) cleanupWaits(decl *ast.FuncDecl, group *types.Var) bool {
+func (o *owners) cleanupWaits(decl *ast.FuncDecl, literal *ast.FuncLit, group *types.Var) bool {
 	found := false
 	ast.Inspect(decl.Body, func(node ast.Node) bool {
 		call, ok := node.(*ast.CallExpr)
@@ -577,9 +628,10 @@ func (o *owners) cleanupWaits(decl *ast.FuncDecl, group *types.Var) bool {
 			return !found
 		}
 		selector, isSelector := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-		if isSelector && o.calleeName(selector) == "(*testing.common).Cleanup" {
+		if isSelector && o.calleeName(selector) == "(*testing.common).Cleanup" &&
+			spanOf(literal).inside(functionAround(decl, call)) {
 			found = slices.ContainsFunc(call.Args, func(arg ast.Expr) bool {
-				return o.reaches(arg, group)
+				return o.waitsOn(arg, group)
 			})
 		}
 		return !found
@@ -587,11 +639,12 @@ func (o *owners) cleanupWaits(decl *ast.FuncDecl, group *types.Var) bool {
 	return found
 }
 
-func (o *owners) reaches(node ast.Node, group *types.Var) bool {
+func (o *owners) waitsOn(node ast.Node, group *types.Var) bool {
 	found := false
 	ast.Inspect(node, func(inner ast.Node) bool {
-		if ident, ok := inner.(*ast.Ident); ok && o.index.Object(ident) == group {
-			found = true
+		if sel, ok := inner.(*ast.SelectorExpr); ok {
+			waited, isWait := o.groupMethod(sel, "Wait")
+			found = isWait && waited == group
 		}
 		return !found
 	})

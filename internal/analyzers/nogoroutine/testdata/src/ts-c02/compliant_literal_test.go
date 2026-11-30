@@ -1900,3 +1900,64 @@ func TestParallelSubtestWaitedAfterRunAndInCleanup(t *testing.T) {
 	})
 	wg.Wait()
 }
+
+// TestGroupRunThroughHelperWaited hands "group" to runCase, which runs it
+// with t.Run, and t.Run returns only after "x" finishes, so the Wait after
+// runCase follows the Go. The check reads a group handed to a function as
+// run before that call returns.
+func TestGroupRunThroughHelperWaited(t *testing.T) {
+	var wg sync.WaitGroup
+	runCase(t, func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+func each(t *testing.T, body func(*testing.T)) {
+	t.Run("b", func(t *testing.T) { body(t) })
+}
+
+// TestGroupRunThroughWrapperWaited is TestGroupRunThroughHelperWaited with a
+// helper that calls the group from inside its own t.Run body.
+func TestGroupRunThroughWrapperWaited(t *testing.T) {
+	var wg sync.WaitGroup
+	each(t, func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestGroupRunThroughHelperInSubtestWaited is TestGroupRunThroughHelperWaited
+// inside a subtest that never calls t.Parallel.
+func TestGroupRunThroughHelperInSubtestWaited(t *testing.T) {
+	t.Run("outer", func(ot *testing.T) {
+		var wg sync.WaitGroup
+		runCase(ot, func(gt *testing.T) {
+			gt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		})
+		wg.Wait()
+	})
+}
+
+// TestSavedGroupRunThroughHelperWaited saves "group" in a local before handing
+// it to runCase.
+func TestSavedGroupRunThroughHelperWaited(t *testing.T) {
+	var wg sync.WaitGroup
+	group := func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	}
+	runCase(t, group)
+	wg.Wait()
+}
