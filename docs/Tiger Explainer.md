@@ -101,8 +101,9 @@ $ tiger check ./...
 `tiger golangci --init` writes the `.golangci.yml` that turns on the linters tiger needs, set to
 what its rules require: functions at most 70 lines, lines at most 100 columns, limits on
 complexity, no global variables, no direct calls to `time.Now`, and so on. After that,
-`tiger golangci` checks that nobody has changed the file. If someone raises the function limit
-from 70 to 80, it fails:
+`tiger golangci` checks that the file still says the same. A linter listed under
+`linters.disable` is off on purpose, and the audit skips it. Any other change fails, so if someone
+raises the function limit from 70 to 80, it fails:
 
 ```
 $ tiger golangci

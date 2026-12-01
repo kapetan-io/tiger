@@ -2730,8 +2730,9 @@ analyzer shares, though a `TS-X03` finding in a generated file is kept.
 Tiger does not reimplement what an off-the-shelf linter already enforces well. These rules
 are the auto half of the rule set. Each one is delegated to a golangci-lint linter, and
 `tiger golangci` audits your golangci-lint config against this exact baseline (generate it
-with `tiger golangci --init`, print it with `--print`). Every auto rule blocks, because
-golangci-lint findings fail its run.
+with `tiger golangci --init`, print it with `--print`). Every auto rule whose linter is turned on
+blocks, because golangci-lint findings fail its run. A linter listed under `linters.disable` is
+off on purpose, and the audit skips the rules it enforces until the project turns it on.
 
 | Rule | Requirement | Linter |
 |---|---|---|
