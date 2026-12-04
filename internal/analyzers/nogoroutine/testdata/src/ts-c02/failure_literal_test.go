@@ -10,6 +10,11 @@
 // not cover a Go that a later pass starts, and a literal saved on an earlier
 // pass calls the variables it captured then. A variable declared after four
 // followed variables is not followed path by path, so a loop that calls it is
+// an expected false positive. A Go that runs in a t.Run body after the body
+// calls t.Parallel starts after the body of the test that called t.Run
+// returns, so no Wait in that test body covers it, nor one around it other
+// than after the t.Run of a subtest that never calls t.Parallel and on whose t
+// the parallel subtest was started. A Wait in that test's t.Cleanup alone is
 // an expected false positive.
 package fixture
 
@@ -2033,4 +2038,243 @@ func TestWaitInSiblingLiteralBeforeStart(t *testing.T) {
 	}
 	func() { wg.Wait() }()
 	func() { start() }()
+}
+
+// TestParallelSubtestOnTestGroup leaks: a parallel subtest resumes only after
+// the test returns, so its Go starts after the Wait that follows t.Run.
+func TestParallelSubtestOnTestGroup(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestOneLevelDown leaks the same way, with the group and the
+// Wait in the outer subtest.
+func TestParallelSubtestOneLevelDown(t *testing.T) {
+	t.Run("x", func(t *testing.T) {
+		var wg sync.WaitGroup
+		t.Run("y", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		})
+		wg.Wait()
+	})
+}
+
+// TestStartInSubtestOfParallelSubtest leaks: the inner subtest is not
+// parallel, but it runs inside one that resumes after the test's Wait.
+func TestStartInSubtestOfParallelSubtest(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		t.Run("y", func(t *testing.T) {
+			wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		})
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestThroughHelperStarts leaks: the helper calls t.Parallel
+// on the subtest's t.
+func TestParallelSubtestThroughHelperStarts(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		markParallel(t)
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestDeferredWait leaks: the deferred Wait runs when the test
+// function returns, before the parallel subtest resumes.
+func TestParallelSubtestDeferredWait(t *testing.T) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	})
+}
+
+// TestParallelSubtestCleanupWait is an expected false positive (ENG-1071): the
+// test's t.Cleanup runs after its parallel subtests finish, so this does not
+// leak, but a Wait in t.Cleanup does not count (TestWaitOnlyInCleanup).
+func TestParallelSubtestCleanupWait(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Cleanup(wg.Wait)
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	})
+}
+
+// TestNestedParallelSubtestWaitedInParallelParent leaks: "y" resumes only
+// after the body of "x" returns, so its Go starts after the Wait in "x".
+func TestNestedParallelSubtestWaitedInParallelParent(t *testing.T) {
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		var wg sync.WaitGroup
+		t.Run("y", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		})
+		wg.Wait()
+	})
+}
+
+// TestTableParallelSubtestsStart leaks: each parallel subtest of the loop
+// starts after the test's Wait.
+func TestTableParallelSubtestsStart(t *testing.T) {
+	var wg sync.WaitGroup
+	for _, name := range []string{"a", "b"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		})
+	}
+	wg.Wait()
+}
+
+// TestParallelOnAliasOfSubtestStarts leaks: t.Parallel on a copy of the
+// subtest's t pauses the same subtest.
+func TestParallelOnAliasOfSubtestStarts(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		inner := t
+		inner.Parallel()
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	})
+	wg.Wait()
+}
+
+// TestParallelGroupSubtestWaitedAfterParallelGroup leaks: "group" is parallel
+// too, so t.Run("group") returns before "x" starts.
+func TestParallelGroupSubtestWaitedAfterParallelGroup(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(t *testing.T) {
+		t.Parallel()
+		t.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		})
+	})
+	wg.Wait()
+}
+
+// TestGroupBodyWaitsAfterParallelSubtest leaks: "x" resumes only after the
+// body of "group" returns, after its Wait.
+func TestGroupBodyWaitsAfterParallelSubtest(t *testing.T) {
+	t.Run("group", func(t *testing.T) {
+		var wg sync.WaitGroup
+		t.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		})
+		wg.Wait()
+	})
+}
+
+func runCase(t *testing.T, body func(*testing.T)) { t.Run("y", body) }
+
+// TestGroupCallsParallelAfterSubtest leaks: "group" calls t.Parallel after
+// t.Run("x"), so t.Run("group") returns before "x" starts.
+func TestGroupCallsParallelAfterSubtest(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(t *testing.T) {
+		t.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		})
+		t.Parallel()
+	})
+	wg.Wait()
+}
+
+// FuzzParallelTargetStarts leaks: the fuzz target calls t.Parallel, so each
+// seed runs after the body of the fuzz test returns, after its Wait.
+func FuzzParallelTargetStarts(f *testing.F) {
+	f.Add([]byte("a"))
+	var wg sync.WaitGroup
+	f.Fuzz(func(t *testing.T, data []byte) {
+		t.Parallel()
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestSiblingFatalsParent leaks: nothing waits on the group,
+// and the sibling's t.Fatal on the parent does not stop "x" once it started.
+func TestParallelSubtestSiblingFatalsParent(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	})
+	t.Run("y", func(*testing.T) {
+		t.Fatal("y")
+	})
+}
+
+// TestParallelStartOnReturningBranch leaks: "x" calls t.Parallel first, so
+// the branch that starts the Go and returns runs after the Wait.
+func TestParallelStartOnReturningBranch(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		if !testing.Short() {
+			wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+			return
+		}
+	})
+	wg.Wait()
+}
+
+// TestParallelThenDeadReturn leaks: "x" calls t.Parallel and the return
+// after it never runs.
+func TestParallelThenDeadReturn(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		if false {
+			return
+		}
+		wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	})
+	wg.Wait()
+}
+
+// TestErrgroupParallelSubtestStarts leaks: "x" resumes after the Wait.
+func TestErrgroupParallelSubtestStarts(t *testing.T) {
+	var g errgroup.Group
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		g.Go(func() error { return nil }) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+	})
+	_ = g.Wait()
+}
+
+// TestErrgroupParallelSubtestTryGoStarts leaks: "x" resumes after the Wait.
+func TestErrgroupParallelSubtestTryGoStarts(t *testing.T) {
+	var g errgroup.Group
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		g.TryGo(func() error { return nil }) // want `TS-C02: this TryGo call starts a goroutine, but no Wait on the group is reached`
+	})
+	_ = g.Wait()
+}
+
+// TestPerIterationGroupParallelSubtestStarts leaks: each "x" resumes after
+// the Wait of its own pass.
+func TestPerIterationGroupParallelSubtestStarts(t *testing.T) {
+	for _, name := range []string{"a", "b"} {
+		var wg sync.WaitGroup
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {}) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		})
+		wg.Wait()
+	}
 }

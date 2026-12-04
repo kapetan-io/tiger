@@ -8,6 +8,12 @@
 // Wait counts on the caller's branch where that error is nil when the other
 // branch returns the error or fails the test, and counts when the caller
 // returns the call's result or its named error result, handing the error up.
+// A Go that runs in a parallel subtest is waited by a Wait in that subtest, or
+// after the t.Run of a subtest that never calls t.Parallel and on whose t the
+// parallel subtest was started, since that t.Run returns only once its
+// parallel subtests finish; a Go that runs before the subtest calls t.Parallel
+// is waited after its t.Run, and so is one in a body the check cannot show
+// pauses, or in a test that also waits in t.Cleanup.
 package fixture
 
 import (
@@ -99,7 +105,7 @@ func TestWaitInEnclosingLiteral(t *testing.T) {
 }
 
 // TestParallelSubtestWaits waits in its own literal; compare
-// TestParallelSubtestOnTestGroup in knownmiss_literal_test.go.
+// TestParallelSubtestOnTestGroup in failure_literal_test.go.
 func TestParallelSubtestWaits(t *testing.T) {
 	t.Run("x", func(t *testing.T) {
 		t.Parallel()
@@ -1612,4 +1618,715 @@ func TestErrorBeforeSavedStartDropped(t *testing.T) {
 		wg.Wait()
 		return nil
 	}()
+}
+
+// TestStartBeforeParallelWaitedByTest starts before the subtest calls
+// t.Parallel, so the Wait after t.Run follows the start.
+func TestStartBeforeParallelWaitedByTest(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		wg.Go(func() {})
+		t.Parallel()
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestWaitsAfterNestedSubtest waits in the parallel subtest
+// after the plain subtest that starts.
+func TestParallelSubtestWaitsAfterNestedSubtest(t *testing.T) {
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		var wg sync.WaitGroup
+		t.Run("y", func(t *testing.T) {
+			wg.Go(func() {})
+		})
+		wg.Wait()
+	})
+}
+
+// TestParallelSubtestWaitsOwnGroupInsideParallel starts and waits inside a
+// parallel subtest nested in another one.
+func TestParallelSubtestWaitsOwnGroupInsideParallel(t *testing.T) {
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		t.Run("y", func(t *testing.T) {
+			t.Parallel()
+			var wg sync.WaitGroup
+			wg.Go(func() {})
+			wg.Wait()
+		})
+	})
+}
+
+// TestParallelSubtestInGroupWaitedAfterGroup starts in a parallel subtest of a
+// plain subtest. t.Run("group") returns only after "x" finishes, so the Wait
+// after it follows the start.
+func TestParallelSubtestInGroupWaitedAfterGroup(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(t *testing.T) {
+		t.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestParallelOnNestedSubtestBeforeStart calls t.Parallel on a nested
+// subtest's t, not on the t of the body that starts, so "x" runs before its
+// t.Run returns.
+func TestParallelOnNestedSubtestBeforeStart(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		t.Run("y", func(t *testing.T) { t.Parallel() })
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestHelperParallelOnOtherSubtestBeforeStart calls a helper that makes a
+// subtest of its own t parallel, which does not pause "x".
+func TestHelperParallelOnOtherSubtestBeforeStart(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		runParallelCase(t)
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// BenchmarkStartInRunWaitedAfter starts in a b.Run body, which runs before
+// b.Run returns.
+func BenchmarkStartInRunWaitedAfter(b *testing.B) {
+	var wg sync.WaitGroup
+	b.Run("x", func(b *testing.B) {
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestTwoGroupsAroundParallelSubtest waits after two plain subtests around the
+// parallel one; t.Run("group") returns after "x" finishes.
+func TestTwoGroupsAroundParallelSubtest(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("outer", func(t *testing.T) {
+		t.Run("group", func(t *testing.T) {
+			t.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		})
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestWaitsOnTestGroup waits in the parallel subtest on a group
+// the test declares.
+func TestParallelSubtestWaitsOnTestGroup(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+		wg.Wait()
+	})
+}
+
+// TestSavedStartCalledBeforeParallel calls the saved start before t.Parallel.
+func TestSavedStartCalledBeforeParallel(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		start := func() { wg.Go(func() {}) }
+		start()
+		t.Parallel()
+	})
+	wg.Wait()
+}
+
+// TestNestedSubtestStartsBeforeParallel starts in a plain subtest that runs
+// before the outer subtest calls t.Parallel.
+func TestNestedSubtestStartsBeforeParallel(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		t.Run("y", func(t *testing.T) { wg.Go(func() {}) })
+		t.Parallel()
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestOnEmbeddingRunner runs "y" through a struct that embeds
+// the t of "x", so t.Run("x") returns after "y" finishes.
+func TestParallelSubtestOnEmbeddingRunner(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		runner := embedsTest{st}
+		runner.Run("y", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestWaitsInCalledLiteral waits in a literal the parallel
+// subtest calls in place.
+func TestParallelSubtestWaitsInCalledLiteral(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+		func() { wg.Wait() }()
+	})
+}
+
+// TestSavedParallelLiteralCalledWithT calls the literal with t, so it runs
+// before the Wait, and its t.Parallel only pauses the test.
+func TestSavedParallelLiteralCalledWithT(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	}
+	start(t)
+	wg.Wait()
+}
+
+// TestSavedParallelLiteralCalledInSubtest calls the literal with the subtest's
+// t and waits after it in the same subtest.
+func TestSavedParallelLiteralCalledInSubtest(t *testing.T) {
+	var wg sync.WaitGroup
+	start := func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	}
+	t.Run("a", func(t *testing.T) {
+		start(t)
+		wg.Wait()
+	})
+}
+
+// TestParallelOnSliceElementInPlainLiteral calls Parallel on a slice element
+// from a literal with no t of its own, which runs before the Wait.
+func TestParallelOnSliceElementInPlainLiteral(t *testing.T) {
+	var wg sync.WaitGroup
+	tests := []*testing.T{t}
+	start := func() {
+		tests[0].Parallel()
+		wg.Go(func() {})
+	}
+	start()
+	wg.Wait()
+}
+
+// TestParallelSubtestOnIndexedRunner runs "y" on the t of "x" through a slice,
+// and t.Run("x") returns only after "y" finishes. The check cannot tell which
+// t the slice holds, so it reads t.Run("y") as finished when it returns.
+func TestParallelSubtestOnIndexedRunner(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		runners := []*testing.T{st}
+		runners[0].Run("y", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestParallelOnReturningBranchBeforeStart calls t.Parallel only on a branch
+// that returns before the start, so the start runs before t.Run("x") returns.
+func TestParallelOnReturningBranchBeforeStart(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(t *testing.T) {
+		if testing.Short() {
+			t.Parallel()
+			return
+		}
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestHandedParallelSubtestWaitedAfterPlainParent hands the body to runCase,
+// which runs it on the t of "x". "x" never calls t.Parallel, so t.Run("x")
+// returns after the subtest finishes.
+func TestHandedParallelSubtestWaitedAfterPlainParent(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		runCase(st, func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+func callWith(t *testing.T, body func(*testing.T)) { body(t) }
+
+// TestParallelLiteralHandedToCaller hands the literal to callWith, which calls
+// it with the t of "x", so it runs before the Wait in "x".
+func TestParallelLiteralHandedToCaller(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		callWith(st, func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+		wg.Wait()
+	})
+}
+
+// TestSavedParallelBodyRunInGroup runs a body saved outside "group" on the t
+// of "group", which never calls t.Parallel, so t.Run("group") returns after
+// "x" finishes.
+func TestSavedParallelBodyRunInGroup(t *testing.T) {
+	var wg sync.WaitGroup
+	body := func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	}
+	t.Run("group", func(t *testing.T) { t.Run("x", body) })
+	wg.Wait()
+}
+
+// TestParallelSubtestWaitedAfterRunAndInCleanup waits right after t.Run("x"),
+// which returns before "x" starts, and again in t.Cleanup, which runs after
+// "x" finishes.
+func TestParallelSubtestWaitedAfterRunAndInCleanup(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Cleanup(wg.Wait)
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestGroupRunThroughHelperWaited hands "group" to runCase, which runs it
+// with t.Run, and t.Run returns only after "x" finishes, so the Wait after
+// runCase follows the Go. The check reads a group handed to a function as
+// run before that call returns.
+func TestGroupRunThroughHelperWaited(t *testing.T) {
+	var wg sync.WaitGroup
+	runCase(t, func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+func each(t *testing.T, body func(*testing.T)) {
+	t.Run("b", func(t *testing.T) { body(t) })
+}
+
+// TestGroupRunThroughWrapperWaited is TestGroupRunThroughHelperWaited with a
+// helper that calls the group from inside its own t.Run body.
+func TestGroupRunThroughWrapperWaited(t *testing.T) {
+	var wg sync.WaitGroup
+	each(t, func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestGroupRunThroughHelperInSubtestWaited is TestGroupRunThroughHelperWaited
+// inside a subtest that never calls t.Parallel.
+func TestGroupRunThroughHelperInSubtestWaited(t *testing.T) {
+	t.Run("outer", func(ot *testing.T) {
+		var wg sync.WaitGroup
+		runCase(ot, func(gt *testing.T) {
+			gt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		})
+		wg.Wait()
+	})
+}
+
+// TestSavedGroupRunThroughHelperWaited saves "group" in a local before handing
+// it to runCase.
+func TestSavedGroupRunThroughHelperWaited(t *testing.T) {
+	var wg sync.WaitGroup
+	group := func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	}
+	runCase(t, group)
+	wg.Wait()
+}
+
+// TestParallelSubtestCleanupWaitsThroughHelper waits in t.Cleanup through
+// waitAll, which runs after "x" finishes. The group's address is handed to a
+// function, so the check reads "x" as run before t.Run("x") returns.
+func TestParallelSubtestCleanupWaitsThroughHelper(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Cleanup(func() { waitAll(&wg) })
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestCleanupWaitsThroughLocal waits in t.Cleanup through a
+// local the check cannot follow into t.Cleanup.
+func TestParallelSubtestCleanupWaitsThroughLocal(t *testing.T) {
+	var wg sync.WaitGroup
+	stop := func() { wg.Wait() }
+	t.Cleanup(stop)
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+func registerWait(t *testing.T, wg *sync.WaitGroup) { t.Cleanup(wg.Wait) }
+
+// TestParallelSubtestCleanupRegisteredByHelper has registerWait add the
+// t.Cleanup that waits.
+func TestParallelSubtestCleanupRegisteredByHelper(t *testing.T) {
+	var wg sync.WaitGroup
+	registerWait(t, &wg)
+	t.Run("x", func(t *testing.T) {
+		t.Parallel()
+		wg.Go(func() {})
+	})
+	wg.Wait()
+}
+
+// TestGroupCleanupWaitsThroughHelper is
+// TestParallelSubtestCleanupWaitsThroughHelper inside "group".
+func TestGroupCleanupWaitsThroughHelper(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(gt *testing.T) {
+		gt.Cleanup(func() { waitAll(&wg) })
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestSavedGroupCalledInPlainGroup calls g with the t of "group", which never
+// calls t.Parallel, so t.Run("group") returns after "x" finishes. The check
+// cannot place the call of g, which sits in another literal than g, so it
+// reads "x" as run before g returns.
+func TestSavedGroupCalledInPlainGroup(t *testing.T) {
+	var wg sync.WaitGroup
+	g := func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	}
+	t.Run("group", func(t *testing.T) { g(t) })
+	wg.Wait()
+}
+
+// TestDeclaredGroupCalledInPlainGroup is TestSavedGroupCalledInPlainGroup
+// with var g.
+func TestDeclaredGroupCalledInPlainGroup(t *testing.T) {
+	var wg sync.WaitGroup
+	var g = func(gt *testing.T) {
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	}
+	t.Run("group", func(t *testing.T) { g(t) })
+	wg.Wait()
+}
+
+// TestGroupCalledInPlaceInPlainGroup calls the literal where it is written,
+// with the t of "group", so "x" is a subtest of "group".
+func TestGroupCalledInPlaceInPlainGroup(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(t *testing.T) {
+		func(gt *testing.T) {
+			gt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}(t)
+	})
+	wg.Wait()
+}
+
+// TestGroupParallelOnlyInUncalledLiteral never runs the literal that calls
+// gt.Parallel, so "group" is not parallel and t.Run("group") returns after
+// "x" finishes.
+func TestGroupParallelOnlyInUncalledLiteral(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(gt *testing.T) {
+		_ = func() { gt.Parallel() }
+		gt.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestGroupCalledWithAliasOfGroupT runs "x" on tt, which is the t of "group",
+// so t.Run("group") returns after "x" finishes. The check does not follow tt to
+// the t of "group", so it reads "x" as run before g returns.
+func TestGroupCalledWithAliasOfGroupT(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(t *testing.T) {
+		tt := t
+		g := func(gt *testing.T) {
+			gt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}
+		g(tt)
+	})
+	wg.Wait()
+}
+
+// TestGroupCalledWithTSecond passes the t of "group" as the second argument.
+func TestGroupCalledWithTSecond(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(t *testing.T) {
+		g := func(name string, gt *testing.T) {
+			gt.Run(name, func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}
+		g("x", t)
+	})
+	wg.Wait()
+}
+
+type embeddedRunner struct{ *testing.T }
+
+// TestGroupCalledWithEmbeddedT passes the t of "group" through an embedded
+// field.
+func TestGroupCalledWithEmbeddedT(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(t *testing.T) {
+		r := embeddedRunner{T: t}
+		g := func(gt *testing.T) {
+			gt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}
+		g(r.T)
+	})
+	wg.Wait()
+}
+
+type fieldRunner struct{ t *testing.T }
+
+// TestParallelSubtestOnFieldOfGroupT runs "x" on a struct field holding the t
+// of "group".
+func TestParallelSubtestOnFieldOfGroupT(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(gt *testing.T) {
+		s := fieldRunner{t: gt}
+		s.t.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestOnReassignedT runs "x" on r, reassigned to the t of
+// "group".
+func TestParallelSubtestOnReassignedT(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(gt *testing.T) {
+		r := t
+		r = gt
+		r.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestGroupCalledInPlaceWithAlias calls the literal where it is written with
+// an alias of the t of "group".
+func TestGroupCalledInPlaceWithAlias(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(t *testing.T) {
+		alias := t
+		func(x *testing.T) {
+			x.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}(alias)
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestOnOuterVarAssignedTwice runs "x" on cur, which holds the
+// t of "group" when t.Run("x") runs. The check does not follow a variable
+// assigned more than once, so it reads "x" as run before t.Run("x") returns.
+func TestParallelSubtestOnOuterVarAssignedTwice(t *testing.T) {
+	var wg sync.WaitGroup
+	var cur *testing.T
+	cur = t
+	t.Run("group", func(gt *testing.T) {
+		cur = gt
+		cur.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+var packageT *testing.T
+
+// TestParallelSubtestOnPackageT runs "x" on a package-level variable holding
+// the t of "group".
+func TestParallelSubtestOnPackageT(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(gt *testing.T) {
+		packageT = gt
+		packageT.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestGroupCalledWithPackageT calls g with a package-level variable holding
+// the t of "group".
+func TestGroupCalledWithPackageT(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("group", func(gt *testing.T) {
+		packageT = gt
+		g := func(rt *testing.T) {
+			rt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}
+		g(packageT)
+	})
+	wg.Wait()
+}
+
+// TestGroupCalledWithOuterVarAssignedTwice calls g with cur, which holds the t
+// of "group" when g runs.
+func TestGroupCalledWithOuterVarAssignedTwice(t *testing.T) {
+	var wg sync.WaitGroup
+	var cur *testing.T
+	cur = t
+	t.Run("group", func(gt *testing.T) {
+		cur = gt
+		g := func(rt *testing.T) {
+			rt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}
+		g(cur)
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestOnSiblingParamThroughOuterLocal runs "x" on cur, which
+// setup sets to the t of "group", so t.Run("group") returns after "x".
+func TestParallelSubtestOnSiblingParamThroughOuterLocal(t *testing.T) {
+	var wg sync.WaitGroup
+	var cur *testing.T
+	setup := func(st *testing.T) { cur = st }
+	t.Run("group", func(gt *testing.T) {
+		setup(gt)
+		cur.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestGroupCalledWithSiblingParamThroughOuterLocal calls g with cur, which
+// setup sets to the t of "group".
+func TestGroupCalledWithSiblingParamThroughOuterLocal(t *testing.T) {
+	var wg sync.WaitGroup
+	var cur *testing.T
+	setup := func(st *testing.T) { cur = st }
+	t.Run("group", func(gt *testing.T) {
+		setup(gt)
+		g := func(rt *testing.T) {
+			rt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}
+		g(cur)
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestOnSiblingParamThroughInnerLocal runs "x" on cur, which
+// setup sets through its own local to the t of "group".
+func TestParallelSubtestOnSiblingParamThroughInnerLocal(t *testing.T) {
+	var wg sync.WaitGroup
+	var cur *testing.T
+	setup := func(st *testing.T) {
+		inner := st
+		cur = inner
+	}
+	t.Run("group", func(gt *testing.T) {
+		setup(gt)
+		cur.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestParallelSubtestOnParamWrittenThroughPointer runs "x" on t after *p sets
+// it to the t of "group".
+func TestParallelSubtestOnParamWrittenThroughPointer(t *testing.T) {
+	var wg sync.WaitGroup
+	p := &t
+	t.Run("group", func(gt *testing.T) {
+		*p = gt
+		t.Run("x", func(t *testing.T) {
+			t.Parallel()
+			wg.Go(func() {})
+		})
+	})
+	wg.Wait()
+}
+
+// TestGroupCalledWithParamWrittenThroughPointer calls g with t after *p sets
+// it to the t of "group".
+func TestGroupCalledWithParamWrittenThroughPointer(t *testing.T) {
+	var wg sync.WaitGroup
+	p := &t
+	t.Run("group", func(gt *testing.T) {
+		*p = gt
+		g := func(rt *testing.T) {
+			rt.Run("x", func(t *testing.T) {
+				t.Parallel()
+				wg.Go(func() {})
+			})
+		}
+		g(t)
+	})
+	wg.Wait()
 }

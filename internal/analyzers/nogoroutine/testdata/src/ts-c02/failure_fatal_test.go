@@ -1639,3 +1639,22 @@ func TestSubtestCalledLiteralRunsSubtestThenSubtestFatalOrWait(t *testing.T) {
 		run()
 	})
 }
+
+// TestStartInNestedParallelSubtestThenParentFatal leaks on the Wait path:
+// y is parallel, so it starts only after x returns, and x's Wait has
+// already run. The t.Fatal path needs no Wait, since x is not parallel and
+// its t.Fatal on the test stops the test too.
+func TestStartInNestedParallelSubtestThenParentFatal(t *testing.T) {
+	var wg sync.WaitGroup
+	t.Run("x", func(st *testing.T) {
+		st.Run("y", func(yt *testing.T) {
+			yt.Parallel()
+			wg.Go(work) // want `TS-C02: this Go call starts a goroutine, but no Wait on the group is reached`
+		})
+		if testing.Short() {
+			t.Fatal("short")
+		} else {
+			wg.Wait()
+		}
+	})
+}

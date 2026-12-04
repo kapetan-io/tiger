@@ -883,10 +883,10 @@ use one. For a group held in a local variable, `Wait` must be reached in the sam
 function. A function literal is a function: a start inside a literal is waited when the
 `Wait` follows it in that literal or in a function around it, whoever calls the literal.
 A start inside a literal that runs after that outer `Wait` or alongside it is not
-caught: a parallel subtest, a deferred or `t.Cleanup` literal, or a goroutine of
-another group. A literal saved in a local and called after the `Wait` is caught when
-every use of the local is a call that runs it in place, as described for `t.Fatal`
-paths below. It is not caught when the local is also handed to another call or copied
+caught: a deferred or `t.Cleanup` literal, unless it runs in a parallel subtest as
+described below, or a goroutine of another group. A literal saved in a local and
+called after the `Wait` is caught when every use of the local is a call that runs it in
+place, as described for `t.Fatal` paths below. It is not caught when the local is also handed to another call or copied
 to another local, when the local is declared before the literal is assigned to it, or
 when the start is a `TryGo`. A `t.Skip` between the start and the `Wait`
 skips the `Wait`, and is not caught either. A skipped test passes, so its path is a
@@ -896,6 +896,66 @@ the owning type, or in a method such a method calls. The `Wait` must follow the 
 on every success path. A start that a loop reaches again on a later pass needs a `Wait`
 after that pass's start. A `Wait` on an earlier pass does not cover it, and a deferred
 `Wait` does.
+
+A start that runs in a `t.Run` or `f.Fuzz` body after the body calls `t.Parallel` runs
+only after the body of the test that called `t.Run` returns. The check reads such a
+start as paused only when the code shows it by its shape alone:
+- Every literal from the start out to the test function is written in place as the body
+  argument of a `t.Run` or `f.Fuzz` call. The call is made on the `t` parameter of the
+  function or literal written directly around it, named as that parameter, and that
+  parameter is never assigned and never has its address taken.
+- The body calls `t.Parallel` on its own `t` before the start, as a statement of the
+  body itself, not inside a branch, loop or literal, with no statement before it that
+  may return. A call of a literal written in place, or of a same-package function
+  handed that `t`, counts when that function calls `t.Parallel` the same way.
+- The group is a local variable of the function, and every use of it is a method call
+  on it, such as `wg.Go(...)` or `wg.Wait()`.
+- Every literal that may call the group's `Wait`, directly or through a local holding
+  such a literal, is called where it is written, is a `t.Run` or `f.Fuzz` body, holds
+  the start, or is held by a local whose every use is a call.
+
+Anything else reads the start as if the body ran before `t.Run` returned, so a `Wait`
+after `t.Run` counts, as it did before parallel subtests were checked. When the start
+is paused, the waiting ends at the nearest `t.Run` body around the parallel body that
+does not itself call `t.Parallel` in the way above, so a `Wait` after that `t.Run`
+counts, since its `t.Run` returns only once its parallel subtests finish.
+
+A `Wait` inside the literal whose `t` started the parallel subtest, after that
+`t.Run`, never counts, however that literal is run, since the parallel subtest resumes
+only after the literal returns. A `Wait` anywhere else not described above, such as
+right after the parallel subtest's own `t.Run` or in a `defer`, does not count. A `Wait`
+in the `t.Cleanup` of the test that called `t.Run`, with no other `Wait`, is an expected
+false positive: it runs after the parallel subtests finish, but a `Wait` in `t.Cleanup`
+never counts (ENG-1071).
+
+These are not caught:
+- a start in any literal that is not a `t.Run` or `f.Fuzz` body written in place, such
+  as a literal called in place, saved in a local, deferred or handed to a helper;
+- a parallel body or group saved in a local and run or called through it;
+- a `t.Run` called on an alias such as `tt := t`, on a struct embedding `t`, or on a
+  `t` from outside the literal written directly around the call, such as the test's
+  `t` inside a group subtest;
+- a parallel body, or a body that a helper runs inside a parallel subtest, handed to a
+  function, and a group handed to a function that is itself parallel;
+- a literal holding the parallel subtest that is called and also handed to a call,
+  assigned twice, stored in a slice or struct, returned, sent on a channel or reached
+  through `&`;
+- a group whose address is taken or that is handed to any call, including a
+  `t.Cleanup(wg.Wait)` in a sibling subtest, which runs before the parallel subtest
+  resumes;
+- a subtest run through a slice element, or a `t.Parallel` called through a slice
+  element, a field, a type assertion or a method value;
+- a `t.Parallel` inside a branch, loop or switch, or after a statement that may return,
+  including one on a branch that returns after it;
+- a start written before `t.Parallel` that a later pass of a loop reaches after an
+  earlier pass called it;
+- a `t.Parallel` in a literal held by a local and called before the start;
+- a group in a struct field, which an exported method that waits on it satisfies
+  wherever it is called, a group declared at package level, and a group wrapped in a
+  type with its own `Wait`;
+- a local holding the parallel subtest that is called in a `defer`, or called from two
+  functions;
+- a saved body that calls `t.Parallel` and that an `f.Fuzz` target calls.
 
 A `Wait` may sit in a literal that a call after the start runs before it returns. It
 counts when the literal waits on every one of its own success paths. Such a call is a

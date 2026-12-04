@@ -1000,26 +1000,6 @@ func TestStartInNestedSubtestThenParentFatal(t *testing.T) {
 	})
 }
 
-// TestStartInNestedParallelSubtestThenParentFatal needs no Wait on the
-// t.Fatal path: x is not parallel, so its t.Fatal on the test fails x and
-// t.Run stops the test too, whatever y does. Its Wait path leaks, since y
-// starts only after x returns,
-// which is the known miss TestParallelSubtestOneLevelDown (ENG-802).
-func TestStartInNestedParallelSubtestThenParentFatal(t *testing.T) {
-	var wg sync.WaitGroup
-	t.Run("x", func(st *testing.T) {
-		st.Run("y", func(yt *testing.T) {
-			yt.Parallel()
-			wg.Go(work)
-		})
-		if testing.Short() {
-			t.Fatal("short")
-		} else {
-			wg.Wait()
-		}
-	})
-}
-
 func TestStartInSavedNestedSubtestThenParentFatal(t *testing.T) {
 	var wg sync.WaitGroup
 	t.Run("x", func(st *testing.T) {

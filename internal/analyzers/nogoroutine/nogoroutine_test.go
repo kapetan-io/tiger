@@ -95,9 +95,37 @@ import (
 // other followed variables come before it (failure_literal_test.go). The
 // goroutine literal of the same group, and any literal inside it, is not a place to
 // Wait, because a Wait there waits on itself (failure_literal_test.go). A Go
-// inside a literal that runs after the outer Wait or alongside it (a parallel
-// subtest, a saved literal called later that is also handed to another call or
-// holds a TryGo, a deferred or t.Cleanup literal, another group's goroutine), a
+// that runs in a t.Run or f.Fuzz body after the body calls t.Parallel starts
+// after the body of the test that called t.Run returns. The check reads it so
+// only when every literal from the Go out to the test function is a t.Run or
+// f.Fuzz body written in place and run on the t parameter of the function
+// directly around it, never assigned or address-taken, the group is a local
+// used only through method calls, and every literal that may Wait on it is
+// called in place, run by t.Run or held by a local only ever called. Then only
+// a Wait in that body, in a literal it runs, or after the t.Run of a subtest
+// that never calls t.Parallel and on
+// whose t the parallel subtest was started counts. A t.Parallel counts only as
+// a statement of the body, not inside a branch, loop or literal, after no
+// statement that may return. Any other step, such as a
+// literal handed to a function, the group's address or a t.Cleanup that may
+// Wait, keeps the reading of a body run before t.Run returns
+// (compliant_literal_test.go, failure_literal_test.go). A Wait in that test's
+// t.Cleanup alone is an expected false positive (failure_literal_test.go,
+// ENG-1071). A Go
+// inside a literal that runs after the outer Wait or alongside it (a saved
+// literal called later that is also handed to another call or holds a TryGo,
+// a deferred or t.Cleanup literal, another group's goroutine), a loop pass
+// that reaches a Go written before t.Parallel after an earlier pass called it,
+// a t.Parallel the check does not see, such as one in another package's
+// helper or in a literal held by a local, a parallel body handed to a function
+// that runs it with t.Run, a parallel literal handed to a function that calls it
+// with a subtest's t, a Go in a literal that is not an in-place t.Run body, a
+// t.Run on an alias, an embedding struct or an outer t, a t.Parallel inside a
+// branch, a group
+// whose address is taken or that is handed to a call, a literal holding a
+// parallel subtest that escapes the locals the check follows,
+// a group in a struct field waited by an exported method before a parallel
+// subtest resumes, a package-level or wrapped group, a
 // t.Fatal that skips the Wait, and a literal
 // inside a function that returns only a non-nil error are documented gaps
 // (knownmiss_literal_test.go), and so
