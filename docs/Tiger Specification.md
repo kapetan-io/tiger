@@ -805,10 +805,14 @@ literal passed to `t.Cleanup`, is not a finding; every other discard is, includi
 cleanup such as `_ = resp.Body.Close()`. *(Amended 2026-10-12: cleanup exemption, ADR-0017.
 Amended 2026-10-20: the comment exemption is removed, ADR-0031.)*
 
-**`TS-E03` Wrap once with `%w`, compare with `errors.Is` and `errors.As`.**
-Why. String comparison breaks the first time someone reformats a message. Double wrapping produces
-messages nobody can read.
-Enforce. `errorlint`, `wrapcheck` (auto).
+**`TS-E03` Capture an error where it enters the module, with `github.com/kapetan-io/errors`; compare with `errors.Is` and `errors.As`.**
+Why. String comparison breaks the first time someone reformats a message. A capture records the
+one code location where the error entered the module or was made, so the line that logs it points
+at the cause; an error captured nowhere, or with a package that records nothing, points nowhere.
+Enforce. `errorlint`, `wrapcheck`, `forbidigo` (auto). `wrapcheck` reports an error from outside
+the module returned with no capture, and `forbidigo` reports `fmt.Errorf` and the standard
+`errors.New`. Neither reports in a `_test.go` file or a generated file. *(Amended 2026-11-30:
+reworded from "Wrap once with `%w`" to capture at the module's boundary.)*
 
 **`TS-E04` Sentinel errors are `ErrFoo`, error types are `FooError`, messages lowercase and unpunctuated.**
 Why. Consistency, and because wrapped messages concatenate; a capitalized message reads wrong mid-chain.
@@ -1632,7 +1636,7 @@ that cannot fill the third column does not go in.
 | TS-Q03 | Units are types, not name suffixes | B2 | Sub |
 | TS-E01 | Every error is handled. No exceptions | B2 | Sub |
 | TS-E02 | An error discarded with _ is a finding, whatever comm... | B2, B7 | Sub |
-| TS-E03 | Wrap once with %w, compare with errors.Is and errors.As | B2, B7 | Sub |
+| TS-E03 | Capture an error where it enters the module, with githu... | B2, B7 | Sub |
 | TS-E04 | Sentinel errors are ErrFoo, error types are FooError, m... | B0, B7 | Mixed |
 | TS-E05 | Never return both a nil value and a nil error | B3, B7 | Sub |
 | TS-E06 | Minimize return arity | B3 | Sub |

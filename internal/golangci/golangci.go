@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -104,16 +105,25 @@ func verifyRule(document map[string]any, rule *auto.AutoRule, module string) []F
 		}) {
 			continue
 		}
+		if excludes(setting) {
+			findings = append(findings, uncovered(document, rule, setting)...)
+			continue
+		}
 		got, found := lookup(document, setting.Path)
 		if !found {
 			findings = append(findings, Finding{
 				RuleID: rule.RuleID,
 				Linter: rule.Linter,
-				Message: fmt.Sprintf(
-					"%s: %s isn't set, and tiger's baseline for the rule %q needs it — "+
-						"set %s to %v%s",
-					rule.RuleID, joined, rule.Title, joined, formatWant(want),
-					reasonSuffix(setting)),
+				Message: oneLine(rule.RuleID,
+					fmt.Sprintf(
+						"%s: %s isn't set, and tiger's baseline for the rule %q needs it — "+
+							"set %s to %v%s",
+						rule.RuleID, joined, rule.Title, joined, formatWant(want),
+						reasonSuffix(setting)),
+					fmt.Sprintf(
+						"%s: %s isn't set, and tiger's baseline for the rule %q needs it — "+
+							"copy it from tiger golangci --print%s",
+						rule.RuleID, joined, rule.Title, reasonSuffix(setting))),
 			})
 			continue
 		}
@@ -131,20 +141,37 @@ func verifyRule(document map[string]any, rule *auto.AutoRule, module string) []F
 			findings = append(findings, Finding{
 				RuleID: rule.RuleID,
 				Linter: rule.Linter,
-				Message: fmt.Sprintf(
-					"%s: %s is %v, but tiger's baseline for the rule %q is %v — set it to %v "+
-						"(tiger compares exactly, so a stricter value also fails)",
-					rule.RuleID,
-					joined,
-					formatWant(got),
-					rule.Title,
-					formatWant(want),
-					formatWant(want),
-				),
+				Message: oneLine(rule.RuleID,
+					fmt.Sprintf(
+						"%s: %s is %v, but tiger's baseline for the rule %q is %v — set it to %v "+
+							"(tiger compares exactly, so a stricter value also fails)",
+						rule.RuleID, joined, formatWant(got), rule.Title, formatWant(want),
+						formatWant(want)),
+					fmt.Sprintf(
+						"%s: %s differs from tiger's baseline for the rule %q — set it to %v "+
+							"(tiger compares exactly, so a stricter value also fails)",
+						rule.RuleID, joined, rule.Title, formatWant(want)),
+					fmt.Sprintf(
+						"%s: %s differs from tiger's baseline for the rule %q — copy it from "+
+							"tiger golangci --print (tiger compares exactly, so a stricter value "+
+							"also fails)",
+						rule.RuleID, joined, rule.Title)),
 			})
 		}
 	}
 	return findings
+}
+
+const maxBodyRunes = 240
+
+func oneLine(ruleID string, messages ...string) string {
+	for _, message := range messages {
+		body := strings.TrimPrefix(message, ruleID+": ")
+		if utf8.RuneCountInString(body) <= maxBodyRunes {
+			return message
+		}
+	}
+	return messages[len(messages)-1]
 }
 
 func verifyDisabled(document map[string]any, rule *auto.AutoRule, setting *auto.Setting) []Finding {
@@ -231,7 +258,7 @@ func (b baseline) missingFrom(got any) []string {
 func identity(element any) string {
 	if mapped, ok := element.(map[string]any); ok {
 		if pattern, found := mapped["pattern"]; found {
-			return "pattern " + fmt.Sprint(pattern)
+			return fmt.Sprintf("pattern %v pkg %v", pattern, mapped["pkg"])
 		}
 	}
 	return fmt.Sprint(element)
@@ -240,6 +267,9 @@ func identity(element any) string {
 func named(element any) string {
 	if mapped, ok := element.(map[string]any); ok {
 		if pattern, found := mapped["pattern"]; found {
+			if pkg, limited := mapped["pkg"]; limited {
+				return fmt.Sprintf("%v limited to pkg %v", pattern, pkg)
+			}
 			return fmt.Sprint(pattern)
 		}
 	}

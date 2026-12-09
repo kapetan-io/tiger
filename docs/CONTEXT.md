@@ -298,6 +298,11 @@ partition, the TS-X03 and TS-T12 coverage findings, the ratchet, and output. `ti
 same run printing only the ratchet.
 _Avoid_: calling a rule a check (see Rule)
 
+**Capture**:
+The one call to `Wrap`, `Errorf` or `Error` of `github.com/kapetan-io/errors`, directly or after
+`With` or `WithAttr`, that records the code location where an error entered the module or was made.
+_Avoid_: wrap (any call that puts an error inside another; a second wrap is what `TS-E09` reports)
+
 ## Relationships
 
 - A **Rule** is enforced by exactly one engine: an **Auto rule** by a golangci-lint linter, a

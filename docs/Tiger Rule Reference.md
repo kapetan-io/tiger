@@ -2814,8 +2814,9 @@ off on purpose, and the audit skips the rules it enforces until the project turn
 | TS-S20 | type assertions are always checked | forcetypeassert |
 | TS-S20 | type assertions are checked via errcheck | errcheck |
 | TS-E01 | every error is handled | errcheck |
-| TS-E03 | wrap once with %w, compare with errors.Is and errors.As | errorlint |
-| TS-E03 | wrap errors crossing package boundaries | wrapcheck |
+| TS-E03 | compare errors with errors.Is and errors.As | errorlint |
+| TS-E03 | capture where an error enters | wrapcheck |
+| TS-E03 | make new errors with the capture package | forbidigo |
 | TS-E04 | sentinel errors are ErrFoo, error types are FooError | errname |
 | TS-E04 | error strings are lowercase and unpunctuated | staticcheck |
 | TS-E05 | never return both a nil value and a nil error | nilnil |
