@@ -6,7 +6,8 @@ import (
 	"example.com/app/store"
 )
 
-// A second wrap with the capture package: no wrapcheck finding. TS-E09 owns it.
+// A second wrap with the capture package: no finding. Neither linter sees a
+// second wrap.
 func RewrapOnePackage(name string) error {
 	if err := store.Check(name); err != nil {
 		return errors.With("name", name).Errorf("checking: %w", err)

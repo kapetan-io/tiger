@@ -157,7 +157,8 @@ func (a *keyAudit) addedElements(task keyTask, joined string) {
 		if slices.Contains(wanted, element) || slices.Contains(harmlessValues[joined], element) {
 			continue
 		}
-		rule := a.owned[joined][0]
+		owners := a.owned[joined]
+		rule := owners[len(owners)-1]
 		a.findings = append(a.findings, Finding{
 			RuleID: rule.RuleID,
 			Linter: rule.Linter,

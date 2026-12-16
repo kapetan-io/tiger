@@ -15,7 +15,7 @@ func Bare(name string) error {
 	return nil
 }
 
-// A second wrap with fmt.Errorf: a forbidigo finding. TS-E09 owns the second wrap.
+// A second wrap with fmt.Errorf: a forbidigo finding, for fmt.Errorf alone.
 func Rewrap(name string) error {
 	if err := store.Check(name); err != nil {
 		return fmt.Errorf("checking %s: %w", name, err)

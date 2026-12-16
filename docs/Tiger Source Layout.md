@@ -68,7 +68,9 @@ CI runs `go vet ./...`, `go test ./...`, golangci-lint at Stage 0 (the auto rule
 positives, per the specification's adoption ladder) plus gocritic's `hugeParam` and `rangeValCopy`
 (TS-M03, so Tiger passes large structs by pointer as it tells adopters to) and `tiger check ./...` over this
 repository against the committed `tiger.budget.yaml`, and every pattern must pass `tiger check`
-with zero findings. A doc meta-test in `internal/rules` keeps the
+with zero findings. `go test ./...` needs `golangci-lint` on PATH: the `internal/golangci` contract
+test runs it over a fixture module and fails without it. CI installs the version in
+`GOLANGCI_LINT_VERSION`. A doc meta-test in `internal/rules` keeps the
 [Rule Reference](Tiger%20Rule%20Reference.md) in lockstep with the registry.
 
 ## Changing assert

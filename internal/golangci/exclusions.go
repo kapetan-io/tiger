@@ -11,13 +11,17 @@ import (
 	"github.com/kapetan-io/tiger/internal/rules/auto"
 )
 
-var coveringKeys = []string{"linters", "path", "text"}
+var coveringEntryKeys = []string{"linters", "path", "text"}
 
-func excludes(setting *auto.Setting) bool {
+func isExclusionRules(setting *auto.Setting) bool {
 	return slices.Equal(setting.Path, auto.ExclusionRulesPath())
 }
 
-func uncovered(document map[string]any, rule *auto.AutoRule, setting *auto.Setting) []Finding {
+func missingExclusions(
+	document map[string]any,
+	rule *auto.AutoRule,
+	setting *auto.Setting,
+) []Finding {
 	wanted, isList := setting.Want.([]any)
 	assert.Ok(isList, "uncovered: an exclusion setting wants a list of entries")
 	got, found := lookup(document, setting.Path)
@@ -52,7 +56,7 @@ func covers(entry any, exclusion map[string]any) bool {
 		return false
 	}
 	for _, key := range slices.Sorted(maps.Keys(held)) {
-		if !slices.Contains(coveringKeys, key) {
+		if !slices.Contains(coveringEntryKeys, key) {
 			return false
 		}
 	}

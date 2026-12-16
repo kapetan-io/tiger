@@ -215,7 +215,6 @@ var autoRules = []AutoRule{
 		RuleID: "TS-E03", Linter: "forbidigo", Section: SectionLinters,
 		Title: "make new errors with the capture package",
 		Settings: []Setting{
-			{Path: []string{"linters", "settings", "forbidigo", "analyze-types"}, Want: true},
 			{
 				Path: []string{"linters", "settings", "forbidigo", "forbid"},
 				Want: []any{
@@ -223,7 +222,7 @@ var autoRules = []AutoRule{
 						"TS-E03. Make the error with errors.Errorf from "+capture.Package+
 							", which records where it was made. An error from this module "+
 							"goes back as it is."),
-					banIn(`^errors\.New$`, banPackage(`^errors$`),
+					banIn(`^errors\.New$`, pkgPattern(`^errors$`),
 						"TS-E03. Import "+capture.Package+" in place of errors. A sentinel "+
 							"keeps errors.New; an error made at a return takes errors.Error, "+
 							"which records where."),
@@ -495,9 +494,9 @@ func ban(pattern string, msg banMessage) map[string]any {
 	return map[string]any{"pattern": pattern, "msg": string(msg)}
 }
 
-type banPackage string
+type pkgPattern string
 
-func banIn(pattern string, pkg banPackage, msg banMessage) map[string]any {
+func banIn(pattern string, pkg pkgPattern, msg banMessage) map[string]any {
 	return map[string]any{"pattern": pattern, "pkg": string(pkg), "msg": string(msg)}
 }
 

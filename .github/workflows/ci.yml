@@ -155,8 +155,9 @@ jobs:
   # tests under Go 1.27 so a later export-data bump fails here first. It
   # leaves out the IO list's completeness test, which checks the list against
   # go.mod's Go release only, so a call Go 1.27 adds fails once go.mod moves,
-  # and the capture settings test, which needs golangci-lint and loads no
-  # tiger code under the newer Go.
+  # and the capture settings test, which tests golangci-lint's handling of the
+  # generated settings, not Go's export data, so this job installs no
+  # golangci-lint for it.
   test-go127:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.test == 'true') }}

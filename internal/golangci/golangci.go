@@ -105,8 +105,8 @@ func verifyRule(document map[string]any, rule *auto.AutoRule, module string) []F
 		}) {
 			continue
 		}
-		if excludes(setting) {
-			findings = append(findings, uncovered(document, rule, setting)...)
+		if isExclusionRules(setting) {
+			findings = append(findings, missingExclusions(document, rule, setting)...)
 			continue
 		}
 		got, found := lookup(document, setting.Path)
@@ -114,7 +114,7 @@ func verifyRule(document map[string]any, rule *auto.AutoRule, module string) []F
 			findings = append(findings, Finding{
 				RuleID: rule.RuleID,
 				Linter: rule.Linter,
-				Message: oneLine(rule.RuleID,
+				Message: firstThatFits(rule.RuleID,
 					fmt.Sprintf(
 						"%s: %s isn't set, and tiger's baseline for the rule %q needs it — "+
 							"set %s to %v%s",
@@ -141,7 +141,7 @@ func verifyRule(document map[string]any, rule *auto.AutoRule, module string) []F
 			findings = append(findings, Finding{
 				RuleID: rule.RuleID,
 				Linter: rule.Linter,
-				Message: oneLine(rule.RuleID,
+				Message: firstThatFits(rule.RuleID,
 					fmt.Sprintf(
 						"%s: %s is %v, but tiger's baseline for the rule %q is %v — set it to %v "+
 							"(tiger compares exactly, so a stricter value also fails)",
@@ -164,7 +164,7 @@ func verifyRule(document map[string]any, rule *auto.AutoRule, module string) []F
 
 const maxBodyRunes = 240
 
-func oneLine(ruleID string, messages ...string) string {
+func firstThatFits(ruleID string, messages ...string) string {
 	for _, message := range messages {
 		body := strings.TrimPrefix(message, ruleID+": ")
 		if utf8.RuneCountInString(body) <= maxBodyRunes {
@@ -237,9 +237,13 @@ func reasonSuffix(setting *auto.Setting) string {
 
 func (b baseline) missingFrom(got any) []string {
 	held := map[string]bool{}
+	patterns := map[any]bool{}
 	if listed, ok := got.([]any); ok {
 		for _, element := range listed {
 			held[identity(element)] = true
+			if mapped, isBan := element.(map[string]any); isBan {
+				patterns[mapped["pattern"]] = true
+			}
 		}
 	}
 	required, ok := b.want.([]any)
@@ -249,7 +253,7 @@ func (b baseline) missingFrom(got any) []string {
 	absent := []string{}
 	for _, element := range required {
 		if !held[identity(element)] {
-			absent = append(absent, named(element))
+			absent = append(absent, named(element, patterns))
 		}
 	}
 	return absent
@@ -264,13 +268,18 @@ func identity(element any) string {
 	return fmt.Sprint(element)
 }
 
-func named(element any) string {
+func named(element any, heldPatterns map[any]bool) string {
 	if mapped, ok := element.(map[string]any); ok {
 		if pattern, found := mapped["pattern"]; found {
-			if pkg, limited := mapped["pkg"]; limited {
+			pkg, limited := mapped["pkg"]
+			switch {
+			case limited:
 				return fmt.Sprintf("%v limited to pkg %v", pattern, pkg)
+			case heldPatterns[pattern]:
+				return fmt.Sprintf("%v with no pkg", pattern)
+			default:
+				return fmt.Sprint(pattern)
 			}
-			return fmt.Sprint(pattern)
 		}
 	}
 	return fmt.Sprint(element)

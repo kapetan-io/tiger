@@ -80,11 +80,17 @@ preset, `warn-unused` under either `exclusions` block, and golangci-lint's own d
 such as `linters.exclusions.paths` or `run.tests: false`, hide findings while every linter still
 looks turned on.
 
-An entry in `linters.exclusions.rules` that the baseline needs, such as the `_test\.go`
-exclusion for `wrapcheck`, holds when some entry has the same `path`, the same `text` (or none
-when the baseline has none) and lists the linter, alone or with others; that is when golangci-lint
-applies it. An entry with any other key, such as `source`, applies to fewer findings and doesn't
-count. A `forbidigo` ban is the same ban only when both its `pattern` and its `pkg` match, so a
+The baseline needs some entries in `linters.exclusions.rules`, such as the `_test\.go`
+exclusion for `wrapcheck`. Your config has such an entry when one of its entries:
+
+- has the same `path`,
+- has the same `text`, or none when the baseline's has none,
+- lists the linter, alone or with others,
+- and has no other key. A key such as `source` makes it apply to fewer findings.
+
+These are the entries golangci-lint applies everywhere the baseline's would. When the
+baseline's `text` is the rule's own code, such as `TS-E03\.`, the audit line says "by this
+rule's code". A `forbidigo` ban is the same ban only when both its `pattern` and its `pkg` match, so a
 ban on `^errors\.New$` with no `pkg` doesn't stand in for the baseline's, which leaves the capture
 package's `errors.New` allowed.
 
@@ -372,13 +378,17 @@ the text `TS-E03\.`, so a test still gets the other bans, such as `time.Sleep`.
 | `error returned from external package is unwrapped: sig: func os.ReadFile(name string) ([]byte, error) (wrapcheck)` | `return nil, errors.Wrap(err)` from `github.com/kapetan-io/errors`, or `errors.With("name", name).Wrap(err)` to add a field |
 | `error returned from interface method should be wrapped: sig: func (io.Reader).Read(p []byte) (n int, err error) (wrapcheck)` | the same |
 | `error returned from external package is unwrapped: sig: func example.org/xerr.Wrap(err error, msg string) error (wrapcheck)` | replace the other package's wrap with `errors.Errorf("stat: %w", err)` |
+| `error returned from external package is unwrapped: sig: func example.org/xerr.New(msg string) error (wrapcheck)` | `return errors.Error("...")` in place of the other package's constructor |
 | `error returned from external package is unwrapped: sig: func github.com/kapetan-io/errors.New(text string) error (wrapcheck)` | `return errors.Error("...")`, which records where it was made. `errors.New` from the capture package records nothing, so it stays for a package-level sentinel only |
 | ``use of `fmt.Errorf` forbidden because "TS-E03. Make the error with errors.Errorf from github.com/kapetan-io/errors, ..." (forbidigo)`` | change `fmt.Errorf` to `errors.Errorf` and keep the arguments. If the wrapped error came from the module, return it as it is |
 | ``use of `errors.New` forbidden because "TS-E03. Import github.com/kapetan-io/errors in place of errors. ..." (forbidigo)`` | change the import. A package-level sentinel keeps `errors.New`. At a return use `errors.Error` |
 
-The two `wrapcheck` sentences name no package, which is why this table exists. The interface
-line names the interface's declaring package; an interface the module declares is never
-reported, because a value from the module's own code may sit behind it.
+The `wrapcheck` lines name the call but not the edit, which is why this table exists. A
+`forbidigo` line names the call as written, so an aliased import such as `stderrors.New` is
+reported under its alias. The interface line names the interface's declaring package. An
+interface the module declares is never reported, because its package matches
+`ignore-package-globs`. When an outside type implements it, an error from that type goes
+uncaptured and neither linter sees it.
 
 A field such as a queue name goes where the error is captured, or into the log line where the
 error is handled:
@@ -413,7 +423,7 @@ To turn this on in a repository that already follows tiger:
 1. Upgrade `tiger`.
 2. `go get github.com/kapetan-io/errors`.
 3. Run `tiger golangci` and make each edit it names, or merge from `tiger golangci --print`.
-   `--init` refuses to overwrite an existing file. On the template tiger shipped before, the
+   `--init` refuses to overwrite an existing file. On a template with no capture settings, the
    audit names `ignore-sigs`, `ignore-sig-regexps`, `ignore-package-globs`, the two bans and
    the `forbidigo` test exclusion.
 4. Run `golangci-lint run ./...` and clear the `wrapcheck` and `forbidigo` findings using the

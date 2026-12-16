@@ -1,0 +1,11 @@
+# example.com/application v0.0.0 => ./third/application
+## explicit; go 1.24
+example.com/application
+# example.org/xerr v0.0.0 => ./third/xerr
+## explicit; go 1.24
+example.org/xerr
+# github.com/kapetan-io/errors v0.4.0
+## explicit; go 1.21.7
+github.com/kapetan-io/errors
+# example.org/xerr => ./third/xerr
+# example.com/application => ./third/application

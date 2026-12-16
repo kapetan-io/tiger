@@ -762,7 +762,8 @@ func TestGolangciGovetDisableOtherThanFieldAlignmentFindsTheAutoRule(t *testing.
 }
 
 // initThenEdit writes the baseline with --init, applies each replacement once,
-// and returns the module dir.
+// and returns the module dir. A text edit breaks when the generated layout
+// changes, so a new test uses initThenChange.
 func initThenEdit(t *testing.T, edits ...[2]string) string {
 	t.Helper()
 	dir := t.TempDir()
