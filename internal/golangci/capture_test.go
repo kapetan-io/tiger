@@ -218,6 +218,13 @@ func testExclusion(linter string, entries ...map[string]any) keyEdit {
 	}
 }
 
+// TestGolangciAuditChecksATestExclusionByCoverage covers how the audit
+// reads linters.exclusions.rules.
+//
+// Goal: an entry covers a wanted exclusion when it has the wanted path, the
+// wanted text or none when none is wanted, and lists the linter, alone or
+// with others. An entry that narrows the exclusion, or that drops the text
+// the baseline keys on, does not cover it.
 func TestGolangciAuditChecksATestExclusionByCoverage(t *testing.T) {
 	for _, test := range []struct {
 		name string
