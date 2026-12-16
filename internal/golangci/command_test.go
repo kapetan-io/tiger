@@ -249,14 +249,14 @@ func TestShippedGolangciConfigDropsNewFromRev(t *testing.T) {
 }
 
 // shippedConfigIn copies config/golangci.yml, the template adopters copy,
-// into a fresh module as its .golangci.yml and returns the module dir.
+// into a fresh module as its .golangci.yml and returns the module dir. It
+// replaces every myrepo with the module path, as the template tells adopters to.
 func shippedConfigIn(t *testing.T, edit func(string) string) string {
 	t.Helper()
 	dir := t.TempDir()
 	moduleFile{dir: dir, module: "shipped.example/project"}.write(t)
 	shipped := readFile(t, filepath.Join("..", "..", "config", "golangci.yml"))
-	const placeholder, module = "prefix(myrepo)", "prefix(shipped.example/project)"
-	config := edit(strings.Replace(shipped, placeholder, module, 1))
+	config := edit(strings.ReplaceAll(shipped, "myrepo", "shipped.example/project"))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".golangci.yml"), []byte(config), 0o644))
 	return dir
 }
@@ -898,22 +898,23 @@ func TestGolangciDisabledLintersAreLeftUnreported(t *testing.T) {
 // the shape a repository adopting the baseline one linter at a time commits
 // first.
 func TestGolangciAuditPassesAConfigThatDiffersOnlyWhereAllowed(t *testing.T) {
-	dir := initThenEdit(t,
-		[2]string{"    default: standard\n", "    default: none\n    disable:\n" +
-			"        - wrapcheck\n        - lll\n        - govet\n" +
-			"        - ineffassign\n        - staticcheck\n"},
-		[2]string{"    max-same-issues: 0\n", "    max-same-issues: 0\n    uniq-by-line: false\n"},
-		[2]string{"        - wrapcheck\n", "        - errcheck\n"},
-		[2]string{"        - lll\n", ""},
-		[2]string{"        presets:\n", "        rules:\n" +
-			"            # waiver: the generated client is not ours to fix.\n" +
-			"            - path: internal/client/\n" +
-			"              linters:\n                - mnd\n" +
-			"        presets:\n"},
-		[2]string{"version: \"2\"\n", "version: \"2\"\nrun:\n    timeout: 5m\n" +
-			"    concurrency: 4\noutput:\n    formats:\n        text:\n" +
-			"            path: stdout\n    sort-order:\n        - file\n" +
-			"    show-stats: true\n"},
+	dir := initThenChange(t,
+		set("linters.default", "none"),
+		set("linters.disable",
+			[]any{"wrapcheck", "lll", "govet", "ineffassign", "staticcheck"}),
+		set("issues.uniq-by-line", false),
+		dropped("linters.enable", "wrapcheck"),
+		dropped("linters.enable", "lll"),
+		appended("linters.enable", "errcheck"),
+		// a waiver: the generated client is not ours to fix.
+		appended("linters.exclusions.rules",
+			map[string]any{"path": "internal/client/", "linters": []any{"mnd"}}),
+		set("run", map[string]any{"timeout": "5m", "concurrency": 4}),
+		set("output", map[string]any{
+			"formats":    map[string]any{"text": map[string]any{"path": "stdout"}},
+			"sort-order": []any{"file"},
+			"show-stats": true,
+		}),
 	)
 
 	got := run(t, "golangci", "-C", dir)
@@ -1085,9 +1086,7 @@ func TestGolangciAuditReadsAnUnquotedVersion(t *testing.T) {
 // TestGolangciAuditKeepsEveryKeyFindingOnOneLine covers values the audit
 // can't print on one line.
 //
-// Goal: a key holding a list of blocks is reported on one line, and an
-// exclusions block of the wrong shape gets only the TS-N10 finding for the
-// presets the rule owns, not a second line for the block.
+// Goal: a key holding a list of blocks is reported on one line.
 func TestGolangciAuditKeepsEveryKeyFindingOnOneLine(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -1102,17 +1101,6 @@ func TestGolangciAuditKeepsEveryKeyFindingOnOneLine(t *testing.T) {
 			},
 			want: "issues.max-same-issues is a block of keys, but tiger's baseline is 0 — " +
 				"set it to 0\n" +
-				"tiger: 1 auto rules unenforced\n",
-		},
-		{
-			name: "exclusionsAsAList",
-			edit: [2]string{
-				"    exclusions:\n        presets:\n            - comments\n",
-				"    exclusions: []\n",
-			},
-			want: "TS-N10: linters.exclusions.presets isn't set, and tiger's baseline for the " +
-				"rule \"no stutter\" needs it — set linters.exclusions.presets to [comments] " +
-				"(revive's exported rule demands doc comments without it)\n" +
 				"tiger: 1 auto rules unenforced\n",
 		},
 	} {
@@ -1211,29 +1199,69 @@ func TestGolangciDisabledFormatterFindsItsAutoRule(t *testing.T) {
 	assert.Empty(t, got.stderr)
 }
 
-// TestGolangciDisabledReviveStillReportsAMisshapenExclusionsBlock covers a
-// misshapen linters.exclusions block whose only rule-owned key belongs to a
-// disabled linter.
+// TestGolangciMisshapenExclusionsBlock covers a linters.exclusions block of
+// the wrong shape. Its keys belong to three auto rules: revive's presets, and
+// the wrapcheck and forbidigo test exclusions.
 //
-// Goal: with that rule skipped, the block is still reported.
-func TestGolangciDisabledReviveStillReportsAMisshapenExclusionsBlock(t *testing.T) {
-	dir := initThenEdit(t,
-		[2]string{"        - revive\n", ""},
-		[2]string{
-			"    default: standard\n",
-			"    default: standard\n    disable:\n        - revive\n",
-		},
-		[2]string{
-			"    exclusions:\n        presets:\n            - comments\n",
-			"    exclusions: oops\n",
-		},
+// Goal: each rule whose linter is on reports what it lacks, and the block gets
+// no second line. With every one of those linters off, the block itself is
+// still reported.
+func TestGolangciMisshapenExclusionsBlock(t *testing.T) {
+	const (
+		presets = "TS-N10: linters.exclusions.presets isn't set, and tiger's baseline for " +
+			"the rule \"no stutter\" needs it — set linters.exclusions.presets to " +
+			"[comments] (revive's exported rule demands doc comments without it)\n"
+		wrapcheck = "TS-E03: linters.exclusions.rules doesn't exclude wrapcheck for " +
+			"_test\\.go, which tiger's baseline for the rule \"capture where an error " +
+			"enters\" needs — copy it from tiger golangci --print " +
+			"(tests return errors as they are)\n"
+		forbidigo = "TS-E03: linters.exclusions.rules doesn't exclude forbidigo for " +
+			"_test\\.go by this rule's code, which tiger's baseline for the rule \"make " +
+			"new errors with the capture package\" needs — copy it from tiger golangci " +
+			"--print (tests make errors any way)\n"
+		layout = "linters.exclusions isn't laid out as in tiger's baseline, which holds " +
+			"keys under it — copy linters.exclusions from tiger golangci --print\n"
 	)
-	got := run(t, "golangci", "-C", dir)
-	assert.Equal(t, command.ExitFindings, got.code)
-	assert.Equal(t, "linters.exclusions isn't laid out as in tiger's baseline, which holds "+
-		"keys under it — copy linters.exclusions from tiger golangci --print\n"+
-		"tiger: 1 auto rules unenforced\n", got.stdout)
-	assert.Empty(t, got.stderr)
+	off := func(linters ...string) []keyEdit {
+		edits := []keyEdit{set("linters.disable", []any{})}
+		for _, linter := range linters {
+			edits = append(edits,
+				dropped("linters.enable", linter), appended("linters.disable", linter))
+		}
+		return edits
+	}
+	for _, test := range []struct {
+		name  string
+		block any
+		off   []string
+		want  string
+	}{
+		{
+			name:  "listWithEveryLinterOn",
+			block: []any{},
+			want:  forbidigo + wrapcheck + presets + "tiger: 3 auto rules unenforced\n",
+		},
+		{
+			name:  "textWithForbidigoAndReviveOff",
+			block: "oops",
+			off:   []string{"revive", "forbidigo"},
+			want:  wrapcheck + "tiger: 1 auto rules unenforced\n",
+		},
+		{
+			name:  "textWithEveryOwnerOff",
+			block: "oops",
+			off:   []string{"revive", "wrapcheck", "forbidigo"},
+			want:  layout + "tiger: 1 auto rules unenforced\n",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			edits := append(off(test.off...), set("linters.exclusions", test.block))
+			got := run(t, "golangci", "-C", initThenChange(t, edits...))
+			assert.Equal(t, command.ExitFindings, got.code)
+			assert.Equal(t, test.want, got.stdout)
+			assert.Empty(t, got.stderr)
+		})
+	}
 }
 
 // TestGolangciAuditPassesGolangciLintDefaults covers keys set to the value

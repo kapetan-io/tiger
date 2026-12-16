@@ -269,35 +269,3 @@ func TestGolangciAuditChecksATestExclusionByCoverage(t *testing.T) {
 	assert.Equal(t, command.ExitFindings, got.code)
 	assert.Contains(t, got.stdout, "doesn't exclude forbidigo for _test\\.go by this rule's code")
 }
-
-// TestGolangciMisshapenExclusionsWithOneCaptureLinterOff covers an
-// exclusions block of the wrong shape when only one of the two linters that
-// need linters.exclusions.rules is turned off.
-//
-// Goal: wrapcheck, still on, reports the exclusion it lacks, and the block
-// gets no second line saying it isn't laid out as in the baseline.
-func TestGolangciMisshapenExclusionsWithOneCaptureLinterOff(t *testing.T) {
-	dir := initThenEdit(t,
-		[2]string{"        - revive\n", ""},
-		[2]string{"        - forbidigo\n", ""},
-		[2]string{
-			"    default: standard\n",
-			"    default: standard\n    disable:\n        - revive\n        - forbidigo\n",
-		},
-		[2]string{
-			"    exclusions:\n        presets:\n            - comments\n        rules:\n" +
-				"            - linters:\n                - wrapcheck\n" +
-				"              path: _test\\.go\n            - linters:\n" +
-				"                - forbidigo\n              path: _test\\.go\n" +
-				"              text: TS-E03\\.\n",
-			"    exclusions: oops\n",
-		},
-	)
-	got := run(t, "golangci", "-C", dir)
-	assert.Equal(t, command.ExitFindings, got.code)
-	assert.Equal(t, "TS-E03: linters.exclusions.rules doesn't exclude wrapcheck for _test\\.go, "+
-		"which tiger's baseline for the rule \"capture where an error enters\" needs — copy it "+
-		"from tiger golangci --print (tests return errors as they are)\n"+
-		"tiger: 1 auto rules unenforced\n", got.stdout)
-	assert.Empty(t, got.stderr)
-}
