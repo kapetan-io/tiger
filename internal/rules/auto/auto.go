@@ -196,7 +196,8 @@ var autoRules = []AutoRule{
 			{
 				Path: []string{"linters", "settings", "wrapcheck", "ignore-sig-regexps"},
 				Want: []any{
-					regexp.QuoteMeta(capture.Package) + `(\.Attrs\))?\.(Wrap|Errorf?)\(`,
+					`^func (\(\*)?` + regexp.QuoteMeta(capture.Package) +
+						`(\.Attrs\))?\.(Wrap|Errorf?)\(`,
 				},
 			},
 			{

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -91,7 +92,9 @@ func TestGeneratedCaptureSettingsUnderGolangciLint(t *testing.T) {
 		// An outside error returned bare.
 		"store/store.go:15 wrapcheck",
 		"store/store.go:23 wrapcheck",
-		"lookalike/lookalike.go:8 wrapcheck",
+		"lookalike/lookalike.go:11 wrapcheck",
+		// A wrap from a package whose path only ends in the capture package's.
+		"lookalike/lookalike.go:18 wrapcheck",
 		// A method of an interface declared outside the module, returned bare.
 		"svc/svc.go:39 wrapcheck",
 		// Another package's wrap and another package's new error.
@@ -167,7 +170,19 @@ func TestGolangciOldTemplateNamesEachCaptureSetting(t *testing.T) {
 // errors.New, so it is not the baseline's ban and the audit names the ban
 // it wants.
 func TestGolangciAuditRejectsAnErrorsNewBanWithoutPkg(t *testing.T) {
-	dir := initThenEdit(t, [2]string{"                  pkg: ^errors$\n", ""})
+	dir := initThenChange(t, func(t *testing.T, config map[string]any) {
+		at := block(t, config, "linters.settings.forbidigo.forbid")
+		forbid, isList := at.parent[at.key].([]any)
+		require.True(t, isList)
+		for _, element := range forbid {
+			ban, isBan := element.(map[string]any)
+			if isBan && ban["pattern"] == `^errors\.New$` {
+				delete(ban, "pkg")
+				return
+			}
+		}
+		require.Fail(t, "no errors.New ban")
+	})
 	got := run(t, "golangci", "-C", dir)
 	assert.Equal(t, command.ExitFindings, got.code)
 	assert.Equal(t, "TS-E03: linters.settings.forbidigo.forbid doesn't include ^errors\\.New$ "+
@@ -177,52 +192,80 @@ func TestGolangciAuditRejectsAnErrorsNewBanWithoutPkg(t *testing.T) {
 		"tiger: 1 auto rules unenforced\n", got.stdout)
 }
 
-// TestGolangciAuditChecksATestExclusionByCoverage covers how the audit
-// reads linters.exclusions.rules.
-//
-// Goal: an entry covers a wanted exclusion when it has the wanted path, the
-// wanted text or none when none is wanted, and lists the linter, alone or
-// with others. An entry that narrows the exclusion, or that drops the text
-// the baseline keys on, does not cover it.
+// testExclusion replaces the baseline's _test\.go exclusion for linter with
+// each of entries; with none, it removes the exclusion.
+func testExclusion(linter string, entries ...map[string]any) keyEdit {
+	return func(t *testing.T, config map[string]any) {
+		at := block(t, config, "linters.exclusions.rules")
+		rules, isList := at.parent[at.key].([]any)
+		require.True(t, isList)
+		for i, element := range rules {
+			rule, isRule := element.(map[string]any)
+			if !isRule || rule["path"] != `_test\.go` {
+				continue
+			}
+			linters, isList := rule["linters"].([]any)
+			if isList && slices.Equal(linters, []any{linter}) {
+				kept := slices.Delete(slices.Clone(rules), i, i+1)
+				for _, entry := range entries {
+					kept = append(kept, entry)
+				}
+				at.parent[at.key] = kept
+				return
+			}
+		}
+		require.Fail(t, "no _test.go exclusion for "+linter)
+	}
+}
+
 func TestGolangciAuditChecksATestExclusionByCoverage(t *testing.T) {
-	const separate = "            - linters:\n                - wrapcheck\n" +
-		"              path: _test\\.go\n"
 	for _, test := range []struct {
 		name string
-		with string
+		edit keyEdit
 		want string
 	}{
 		{
 			name: "sharedWithOtherLinters",
-			with: "            - linters:\n                - mnd\n                - wrapcheck\n" +
-				"                - dupl\n              path: _test\\.go\n",
+			edit: testExclusion("wrapcheck", map[string]any{
+				"linters": []any{"mnd", "wrapcheck", "dupl"}, "path": `_test\.go`,
+			}),
 		},
 		{
 			name: "narrowedBySource",
-			with: "            - linters:\n                - wrapcheck\n" +
-				"              path: _test\\.go\n              source: ^func\n",
+			edit: testExclusion("wrapcheck", map[string]any{
+				"linters": []any{"wrapcheck"}, "path": `_test\.go`, "source": "^func",
+			}),
 			want: "doesn't exclude wrapcheck for _test\\.go",
 		},
 		{
 			name: "anotherPath",
-			with: "            - linters:\n                - wrapcheck\n" +
-				"              path: _internal_test\\.go\n",
+			edit: testExclusion("wrapcheck", map[string]any{
+				"linters": []any{"wrapcheck"}, "path": `_internal_test\.go`,
+			}),
 			want: "doesn't exclude wrapcheck for _test\\.go",
 		},
 		{
 			name: "textItDoesNotWant",
-			with: "            - linters:\n                - wrapcheck\n" +
-				"              path: _test\\.go\n              text: sig\n",
+			edit: testExclusion("wrapcheck", map[string]any{
+				"linters": []any{"wrapcheck"}, "path": `_test\.go`, "text": "sig",
+			}),
 			want: "doesn't exclude wrapcheck for _test\\.go",
 		},
 		{
 			name: "removed",
-			with: "",
+			edit: testExclusion("wrapcheck"),
 			want: "doesn't exclude wrapcheck for _test\\.go",
+		},
+		{
+			name: "forbidigoWithoutText",
+			edit: testExclusion("forbidigo", map[string]any{
+				"linters": []any{"forbidigo"}, "path": `_test\.go`,
+			}),
+			want: "doesn't exclude forbidigo for _test\\.go by this rule's code",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got := run(t, "golangci", "-C", initThenEdit(t, [2]string{separate, test.with}))
+			got := run(t, "golangci", "-C", initThenChange(t, test.edit))
 			if test.want == "" {
 				assert.Equal(t, command.ExitClean, got.code)
 				assert.Empty(t, got.stdout)
@@ -232,11 +275,6 @@ func TestGolangciAuditChecksATestExclusionByCoverage(t *testing.T) {
 			assert.Contains(t, got.stdout, test.want)
 		})
 	}
-
-	textless := initThenEdit(t, [2]string{"              text: TS-E03\\.\n", ""})
-	got := run(t, "golangci", "-C", textless)
-	assert.Equal(t, command.ExitFindings, got.code)
-	assert.Contains(t, got.stdout, "doesn't exclude forbidigo for _test\\.go by this rule's code")
 }
 
 // TestGolangciInitWritesTheCaptureSettings covers the capture settings
@@ -268,7 +306,7 @@ func TestGolangciInitWritesTheCaptureSettings(t *testing.T) {
 	assert.Equal(t, map[string][]string{
 		"ignore-package-globs": {"capture.example/project{,/*}"},
 		"ignore-sig-regexps": {
-			regexp.QuoteMeta(capture.Package) + `(\.Attrs\))?\.(Wrap|Errorf?)\(`,
+			`^func (\(\*)?` + regexp.QuoteMeta(capture.Package) + `(\.Attrs\))?\.(Wrap|Errorf?)\(`,
 		},
 		"ignore-sigs": {"func fmt.Errorf(", "func errors.New(", "func errors.Join("},
 	}, config.Linters.Settings.Wrapcheck)
@@ -332,7 +370,8 @@ func TestGolangciOldBaselineReportsOnlyTheCaptureSettings(t *testing.T) {
 //
 // Goal: held only with a pkg, the line names the ban as needing no pkg, so the
 // reader doesn't take the entry they hold for the one tiger wants. Held also
-// with no pkg, or with a pkg left empty, the ban is in force and passes.
+// with no pkg, or with a pkg that is null or empty, the ban is in force and
+// passes.
 func TestGolangciAuditNamesABanHeldOnlyWithAPkg(t *testing.T) {
 	sleepBan := func(change func(ban map[string]any, forbid []any) []any) keyEdit {
 		return func(t *testing.T, config map[string]any) {
@@ -356,8 +395,13 @@ func TestGolangciAuditNamesABanHeldOnlyWithAPkg(t *testing.T) {
 	alsoWithoutPkg := sleepBan(func(ban map[string]any, forbid []any) []any {
 		return append(forbid, map[string]any{"pattern": ban["pattern"], "pkg": "^time$"})
 	})
-	emptyPkg := sleepBan(func(ban map[string]any, forbid []any) []any {
+	nullPkg := sleepBan(func(ban map[string]any, forbid []any) []any {
 		ban["pkg"] = nil
+		return forbid
+	})
+	// forbidigo reads pkg: "" as no limit, the same as no pkg.
+	emptyPkg := sleepBan(func(ban map[string]any, forbid []any) []any {
+		ban["pkg"] = ""
 		return forbid
 	})
 
@@ -375,7 +419,7 @@ func TestGolangciAuditNamesABanHeldOnlyWithAPkg(t *testing.T) {
 		checkStyle(t, finding)
 	}
 
-	for _, edit := range []keyEdit{alsoWithoutPkg, emptyPkg} {
+	for _, edit := range []keyEdit{alsoWithoutPkg, nullPkg, emptyPkg} {
 		got = run(t, "golangci", "-C", initThenChange(t, edit))
 		assert.Equal(t, command.ExitClean, got.code)
 		assert.Empty(t, got.stdout)

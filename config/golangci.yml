@@ -230,7 +230,7 @@ linters:
         - func errors.New(
         - func errors.Join(
       ignore-sig-regexps:
-        - github\.com/kapetan-io/errors(\.Attrs\))?\.(Wrap|Errorf?)\(
+        - ^func (\(\*)?github\.com/kapetan-io/errors(\.Attrs\))?\.(Wrap|Errorf?)\(
       # An error from the module's own code goes back as it is. Replace myrepo
       # with your module path; {,/*} covers the root package and every other.
       ignore-package-globs:

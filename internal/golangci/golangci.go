@@ -262,7 +262,11 @@ func (b baseline) missingFrom(got any) []string {
 func identity(element any) string {
 	if mapped, ok := element.(map[string]any); ok {
 		if pattern, found := mapped["pattern"]; found {
-			return fmt.Sprintf("pattern %v pkg %v", pattern, mapped["pkg"])
+			pkg := mapped["pkg"]
+			if pkg == "" {
+				pkg = nil
+			}
+			return fmt.Sprintf("pattern %v pkg %v", pattern, pkg)
 		}
 	}
 	return fmt.Sprint(element)
