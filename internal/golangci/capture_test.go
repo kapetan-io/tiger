@@ -327,30 +327,57 @@ func TestGolangciOldBaselineReportsOnlyTheCaptureSettings(t *testing.T) {
 	}
 }
 
-// TestGolangciAuditNamesABanItHoldsWithAnotherPkg covers a baseline ban the
-// config holds with a pkg the baseline's lacks, which applies to fewer calls.
+// TestGolangciAuditNamesABanHeldOnlyWithAPkg covers a baseline ban with no
+// pkg that the config holds with a pkg, which applies to fewer calls.
 //
-// Goal: the line names the entry the config holds and says to remove its pkg,
-// rather than telling the reader to add a ban the config already lists.
-func TestGolangciAuditNamesABanItHoldsWithAnotherPkg(t *testing.T) {
-	limited := func(t *testing.T, config map[string]any) {
-		at := block(t, config, "linters.settings.forbidigo.forbid")
-		forbid, isList := at.parent[at.key].([]any)
-		require.True(t, isList)
-		for _, element := range forbid {
-			ban, isBan := element.(map[string]any)
-			if isBan && ban["pattern"] == `^time\.Sleep$` {
-				ban["pkg"] = "^time$"
-				return
+// Goal: held only with a pkg, the line names the ban as needing no pkg, so the
+// reader doesn't take the entry they hold for the one tiger wants. Held also
+// with no pkg, or with a pkg left empty, the ban is in force and passes.
+func TestGolangciAuditNamesABanHeldOnlyWithAPkg(t *testing.T) {
+	sleepBan := func(change func(ban map[string]any, forbid []any) []any) keyEdit {
+		return func(t *testing.T, config map[string]any) {
+			at := block(t, config, "linters.settings.forbidigo.forbid")
+			forbid, isList := at.parent[at.key].([]any)
+			require.True(t, isList)
+			for _, element := range forbid {
+				ban, isBan := element.(map[string]any)
+				if isBan && ban["pattern"] == `^time\.Sleep$` {
+					at.parent[at.key] = change(ban, forbid)
+					return
+				}
 			}
+			require.Fail(t, "no time.Sleep ban")
 		}
-		require.Fail(t, "no time.Sleep ban")
 	}
-	got := run(t, "golangci", "-C", initThenChange(t, limited))
+	onlyWithPkg := sleepBan(func(ban map[string]any, forbid []any) []any {
+		ban["pkg"] = "^time$"
+		return forbid
+	})
+	alsoWithoutPkg := sleepBan(func(ban map[string]any, forbid []any) []any {
+		return append(forbid, map[string]any{"pattern": ban["pattern"], "pkg": "^time$"})
+	})
+	emptyPkg := sleepBan(func(ban map[string]any, forbid []any) []any {
+		ban["pkg"] = nil
+		return forbid
+	})
+
+	dir := initThenChange(t, onlyWithPkg)
+	got := run(t, "golangci", "-C", dir)
 	assert.Equal(t, command.ExitFindings, got.code)
-	assert.Equal(t, "TS-C08: linters.settings.forbidigo.forbid limits ^time\\.Sleep$ to pkg "+
-		"^time$, but tiger's baseline for the rule \"no time.Sleep in production code\" bans "+
-		"it in every package — remove pkg from that entry\n"+
+	assert.Equal(t, "TS-C08: linters.settings.forbidigo.forbid doesn't include ^time\\.Sleep$ "+
+		"with no pkg, which tiger's baseline for the rule \"no time.Sleep in production code\" "+
+		"needs — add ^time\\.Sleep$ with no pkg to linters.settings.forbidigo.forbid\n"+
 		"tiger: 1 auto rules unenforced\n", got.stdout)
 	assert.Empty(t, got.stderr)
+	findings, err := golangci.Verify(dir)
+	require.NoError(t, err)
+	for _, finding := range findings {
+		checkStyle(t, finding)
+	}
+
+	for _, edit := range []keyEdit{alsoWithoutPkg, emptyPkg} {
+		got = run(t, "golangci", "-C", initThenChange(t, edit))
+		assert.Equal(t, command.ExitClean, got.code)
+		assert.Empty(t, got.stdout)
+	}
 }
