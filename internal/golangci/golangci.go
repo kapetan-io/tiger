@@ -128,6 +128,15 @@ func verifyRule(document map[string]any, rule *auto.AutoRule, module string) []F
 			continue
 		}
 		if setting.Contains {
+			for _, ban := range (baseline{want: want}).narrowedIn(got) {
+				findings = append(findings, Finding{
+					RuleID: rule.RuleID,
+					Linter: rule.Linter,
+					Message: fmt.Sprintf("%s: %s limits %v to pkg %v, but tiger's baseline "+
+						"for the rule %q bans it in every package — remove pkg from that entry",
+						rule.RuleID, joined, ban["pattern"], ban["pkg"], rule.Title),
+				})
+			}
 			if absent := (baseline{want: want}).missingFrom(got); len(absent) > 0 {
 				findings = append(findings, Finding{
 					RuleID:  rule.RuleID,
@@ -237,14 +246,14 @@ func reasonSuffix(setting *auto.Setting) string {
 
 func (b baseline) missingFrom(got any) []string {
 	held := map[string]bool{}
-	patterns := map[any]bool{}
 	if listed, ok := got.([]any); ok {
 		for _, element := range listed {
 			held[identity(element)] = true
-			if mapped, isBan := element.(map[string]any); isBan {
-				patterns[mapped["pattern"]] = true
-			}
 		}
+	}
+	narrowed := map[any]bool{}
+	for _, ban := range b.narrowedIn(got) {
+		narrowed[ban["pattern"]] = true
 	}
 	required, ok := b.want.([]any)
 	if !ok {
@@ -252,11 +261,38 @@ func (b baseline) missingFrom(got any) []string {
 	}
 	absent := []string{}
 	for _, element := range required {
-		if !held[identity(element)] {
-			absent = append(absent, named(element, patterns))
+		if held[identity(element)] {
+			continue
 		}
+		if mapped, isBan := element.(map[string]any); isBan && narrowed[mapped["pattern"]] {
+			continue
+		}
+		absent = append(absent, named(element))
 	}
 	return absent
+}
+
+func (b baseline) narrowedIn(got any) []map[string]any {
+	required, isWanted := b.want.([]any)
+	listed, isListed := got.([]any)
+	if !isWanted || !isListed {
+		return nil
+	}
+	everywhere := map[any]bool{}
+	for _, element := range required {
+		mapped, isBan := element.(map[string]any)
+		if _, limited := mapped["pkg"]; isBan && !limited {
+			everywhere[mapped["pattern"]] = true
+		}
+	}
+	narrowed := []map[string]any{}
+	for _, element := range listed {
+		mapped, isBan := element.(map[string]any)
+		if _, limited := mapped["pkg"]; isBan && limited && everywhere[mapped["pattern"]] {
+			narrowed = append(narrowed, mapped)
+		}
+	}
+	return narrowed
 }
 
 func identity(element any) string {
@@ -268,18 +304,13 @@ func identity(element any) string {
 	return fmt.Sprint(element)
 }
 
-func named(element any, heldPatterns map[any]bool) string {
+func named(element any) string {
 	if mapped, ok := element.(map[string]any); ok {
 		if pattern, found := mapped["pattern"]; found {
-			pkg, limited := mapped["pkg"]
-			switch {
-			case limited:
+			if pkg, limited := mapped["pkg"]; limited {
 				return fmt.Sprintf("%v limited to pkg %v", pattern, pkg)
-			case heldPatterns[pattern]:
-				return fmt.Sprintf("%v with no pkg", pattern)
-			default:
-				return fmt.Sprint(pattern)
 			}
+			return fmt.Sprint(pattern)
 		}
 	}
 	return fmt.Sprint(element)

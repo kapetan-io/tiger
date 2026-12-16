@@ -68,8 +68,9 @@ func lintCapture(t *testing.T) []lintIssue {
 	return issues
 }
 
-// TestGeneratedCaptureSettingsUnderGolangciLint covers the capture half
-// against the real linters.
+// TestGeneratedCaptureSettingsUnderGolangciLint covers the generated
+// wrapcheck and forbidigo settings under the real golangci-lint, run over the
+// example.com/app fixture module.
 //
 // Goal: under the baseline tiger golangci --init writes, an outside error
 // returned with no capture, or captured with fmt.Errorf or another package's
@@ -152,40 +153,6 @@ func TestGolangciOldTemplateNamesEachCaptureSetting(t *testing.T) {
 		"rule \"capture where an error enters\" — set it to [func fmt.Errorf(, func errors.New(, "+
 		"func errors.Join(] (tiger compares exactly, so a stricter value also fails)\n"+
 		"tiger: 5 auto rules unenforced\n", got.stdout)
-
-	findings, err := golangci.Verify(dir)
-	require.NoError(t, err)
-	for _, finding := range findings {
-		checkStyle(t, finding)
-	}
-}
-
-// TestGolangciOldBaselineNamesEachCaptureSetting covers a repo whose config
-// tiger golangci --init wrote with no capture settings and no test exclusions.
-//
-// Goal: tiger golangci exits 1 and names each capture setting it lacks,
-// both test exclusions included, one line each within the style guide.
-func TestGolangciOldBaselineNamesEachCaptureSetting(t *testing.T) {
-	dir := filepath.Join("testdata", "fixtures", "oldbaseline")
-	got := run(t, "golangci", "-C", dir)
-	assert.Equal(t, command.ExitFindings, got.code)
-	assert.Empty(t, got.stderr)
-	for _, want := range []string{
-		"TS-E03: linters.exclusions.rules doesn't exclude forbidigo for _test\\.go by this " +
-			"rule's code",
-		"TS-E03: linters.exclusions.rules doesn't exclude wrapcheck for _test\\.go, which",
-		"TS-E03: linters.settings.forbidigo.forbid doesn't include ^fmt\\.Errorf$, " +
-			"^errors\\.New$ limited to pkg ^errors$",
-		"TS-E03: linters.settings.wrapcheck.ignore-package-globs isn't set",
-		"TS-E03: linters.settings.wrapcheck.ignore-sig-regexps isn't set",
-		"TS-E03: linters.settings.wrapcheck.ignore-sigs isn't set, and tiger's baseline for " +
-			"the rule \"capture where an error enters\" needs it — set " +
-			"linters.settings.wrapcheck.ignore-sigs to [func fmt.Errorf(, func errors.New(, " +
-			"func errors.Join(]",
-	} {
-		assert.Contains(t, got.stdout, want)
-	}
-	assert.Contains(t, got.stdout, "tiger: 6 auto rules unenforced\n")
 
 	findings, err := golangci.Verify(dir)
 	require.NoError(t, err)
@@ -321,14 +288,15 @@ func TestGolangciInitWritesTheCaptureSettings(t *testing.T) {
 }
 
 // TestGolangciOldBaselineReportsOnlyTheCaptureSettings covers a repo whose
-// config tiger golangci --init wrote before the capture settings, line for
-// line.
+// config tiger golangci --init wrote with no capture settings and no test
+// exclusions.
 //
 // Goal: the audit's whole output is the six TS-E03 lines, each naming the
-// setting and the value tiger's baseline wants for this module, and nothing
-// else in the old baseline is reported.
+// setting and the value tiger's baseline wants for this module, one line each
+// within the style guide, and nothing else in the old baseline is reported.
 func TestGolangciOldBaselineReportsOnlyTheCaptureSettings(t *testing.T) {
-	got := run(t, "golangci", "-C", filepath.Join("testdata", "fixtures", "oldbaseline"))
+	dir := filepath.Join("testdata", "fixtures", "oldbaseline")
+	got := run(t, "golangci", "-C", dir)
 	assert.Equal(t, command.ExitFindings, got.code)
 	assert.Empty(t, got.stderr)
 	assert.Equal(t, "TS-E03: linters.exclusions.rules doesn't exclude forbidigo for _test\\.go "+
@@ -351,13 +319,19 @@ func TestGolangciOldBaselineReportsOnlyTheCaptureSettings(t *testing.T) {
 		"linters.settings.wrapcheck.ignore-sigs to [func fmt.Errorf(, func errors.New(, "+
 		"func errors.Join(]\n"+
 		"tiger: 6 auto rules unenforced\n", got.stdout)
+
+	findings, err := golangci.Verify(dir)
+	require.NoError(t, err)
+	for _, finding := range findings {
+		checkStyle(t, finding)
+	}
 }
 
 // TestGolangciAuditNamesABanItHoldsWithAnotherPkg covers a baseline ban the
 // config holds with a pkg the baseline's lacks, which applies to fewer calls.
 //
-// Goal: the line says the ban needs no pkg, rather than telling the reader to
-// add a ban the config already lists.
+// Goal: the line names the entry the config holds and says to remove its pkg,
+// rather than telling the reader to add a ban the config already lists.
 func TestGolangciAuditNamesABanItHoldsWithAnotherPkg(t *testing.T) {
 	limited := func(t *testing.T, config map[string]any) {
 		at := block(t, config, "linters.settings.forbidigo.forbid")
@@ -374,8 +348,9 @@ func TestGolangciAuditNamesABanItHoldsWithAnotherPkg(t *testing.T) {
 	}
 	got := run(t, "golangci", "-C", initThenChange(t, limited))
 	assert.Equal(t, command.ExitFindings, got.code)
-	assert.Contains(t, got.stdout, `linters.settings.forbidigo.forbid doesn't include `+
-		`^time\.Sleep$ with no pkg,`)
-	assert.NotContains(t, got.stdout, `add ^time\.Sleep$ to`)
+	assert.Equal(t, "TS-C08: linters.settings.forbidigo.forbid limits ^time\\.Sleep$ to pkg "+
+		"^time$, but tiger's baseline for the rule \"no time.Sleep in production code\" bans "+
+		"it in every package — remove pkg from that entry\n"+
+		"tiger: 1 auto rules unenforced\n", got.stdout)
 	assert.Empty(t, got.stderr)
 }
