@@ -111,27 +111,26 @@ func blanketExclusions(document map[string]any, disabled []string) []Finding {
 	if !found || !isList {
 		return nil
 	}
-	audited := auditedLinters(disabled)
+	enforced := enforcedLinters(disabled)
 	findings := []Finding{}
 	for _, element := range entries {
 		entry, isEntry := element.(map[string]any)
-		if !isEntry || narrow(entry) {
+		if !isEntry || narrowed(entry) {
 			continue
 		}
-		listed, hasList := entry["linters"]
+		names, _ := disabledNames(entry["linters"])
+		hasLinters := len(names) > 0
 		named := []string{}
-		if names, isList := listed.([]any); isList {
-			for _, name := range names {
-				if slices.Contains(audited, fmt.Sprint(name)) {
-					named = append(named, fmt.Sprint(name))
-				}
+		for _, name := range names {
+			if slices.Contains(enforced, strings.TrimSpace(name)) {
+				named = append(named, strings.TrimSpace(name))
 			}
 		}
-		if hasList && len(named) == 0 {
+		if hasLinters && len(named) == 0 {
 			continue
 		}
 		message := lintersMessage(entry, named)
-		if !hasList {
+		if !hasLinters {
 			message = everyLinterMessage(entry)
 		}
 		findings = append(findings, Finding{Message: message})
@@ -139,21 +138,17 @@ func blanketExclusions(document map[string]any, disabled []string) []Finding {
 	return findings
 }
 
-func auditedLinters(disabled []string) []string {
-	audited := []string{}
-	autoRules := auto.AutoRules()
-	for i := range autoRules {
-		linter := autoRules[i].Linter
-		if autoRules[i].Section != auto.SectionLinters || slices.Contains(disabled, linter) ||
-			slices.Contains(audited, linter) {
-			continue
+func enforcedLinters(disabled []string) []string {
+	linters := []string{}
+	for _, rule := range enforcedRules(disabled) {
+		if rule.Section == auto.SectionLinters && !slices.Contains(linters, rule.Linter) {
+			linters = append(linters, rule.Linter)
 		}
-		audited = append(audited, linter)
 	}
-	return audited
+	return linters
 }
 
-func narrow(entry map[string]any) bool {
+func narrowed(entry map[string]any) bool {
 	for _, key := range narrowingKeys {
 		pattern, isText := entry[key].(string)
 		if isText && holdsLiteral(pattern) {
@@ -181,17 +176,18 @@ func holdsLiteral(pattern string) bool {
 }
 
 func everyLinterMessage(entry map[string]any) string {
-	return fmt.Sprintf("%s holds %s, which has no linters list and so drops every "+
-		"linter's findings in every file — narrow its path, text or source to the files "+
-		"or lines it waives", strings.Join(auto.ExclusionRulesPath(), "."), inline(entry))
+	return fmt.Sprintf("%s holds %s, which names no linter, so it waives every linter "+
+		"with no path, text or source that holds a literal character — narrow its path, text "+
+		"or source to the files or lines it waives", strings.Join(auto.ExclusionRulesPath(), "."),
+		inline(entry))
 }
 
 func lintersMessage(entry map[string]any, named []string) string {
 	linters := strings.Join(named, ", ")
-	return fmt.Sprintf("%s holds %s, which drops the findings of %s in every file — narrow "+
-		"its path, text or source to the files or lines it waives, or list %s under "+
-		"linters.disable", strings.Join(auto.ExclusionRulesPath(), "."), inline(entry),
-		linters, linters)
+	return fmt.Sprintf("%s holds %s, which waives %s with no path, text or source that holds "+
+		"a literal character — narrow its path, text or source to the files or lines it "+
+		"waives, or list %s under linters.disable", strings.Join(auto.ExclusionRulesPath(), "."),
+		inline(entry), linters, linters)
 }
 
 func inline(entry map[string]any) string {

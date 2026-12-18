@@ -47,18 +47,18 @@ type keyTask struct {
 }
 
 type keyAudit struct {
-	work     []keyTask
-	owned    map[string][]*auto.AutoRule
-	judged   []string
-	audited  []string
-	disabled []string
-	findings []Finding
+	work           []keyTask
+	owned          map[string][]*auto.AutoRule
+	otherForms     []string
+	enforcedBlocks []string
+	disabled       []string
+	findings       []Finding
 }
 
 func verifyKeys(document map[string]any, module string, disabled []string) []Finding {
 	audit := &keyAudit{
-		owned: ruleOwnedKeys(), judged: ruleJudgedKeys(),
-		audited: auditedBlocks(disabled), disabled: disabled,
+		owned: ruleOwnedKeys(), otherForms: ruleOtherFormKeys(),
+		enforcedBlocks: enforcedBlocks(disabled), disabled: disabled,
 	}
 	audit.work = []keyTask{{
 		want: baselineDocument(module), got: document, wanted: true, present: true,
@@ -83,46 +83,45 @@ func ruleOwnedKeys() map[string][]*auto.AutoRule {
 	return owned
 }
 
-func ruleJudgedKeys() []string {
-	judged := []string{}
+func ruleOtherFormKeys() []string {
+	otherForms := []string{}
 	autoRules := auto.AutoRules()
 	for i := range autoRules {
 		for j := range autoRules[i].Settings {
 			setting := &autoRules[i].Settings[j]
 			for k := range setting.Alternatives {
-				judged = append(judged, strings.Join(setting.Alternatives[k].Path, "."))
+				otherForms = append(otherForms, strings.Join(setting.Alternatives[k].Path, "."))
 			}
 			for _, disabler := range setting.Disabled {
-				judged = append(judged, strings.Join(disabler.Path, "."))
+				otherForms = append(otherForms, strings.Join(disabler.Path, "."))
 			}
 		}
 	}
-	return judged
+	return otherForms
 }
 
-func auditedBlocks(disabled []string) []string {
-	audited := []string{}
-	autoRules := auto.AutoRules()
-	for i := range autoRules {
-		rule := &autoRules[i]
-		if rule.Section == auto.SectionLinters && slices.Contains(disabled, rule.Linter) {
-			continue
-		}
-		audited = append(audited, rule.Section+".settings."+rule.Linter)
+func enforcedBlocks(disabled []string) []string {
+	blocks := []string{}
+	for _, rule := range enforcedRules(disabled) {
+		blocks = append(blocks, rule.Section+".settings."+rule.Linter)
 	}
-	return audited
+	return blocks
 }
 
-func inSettingsBlock(path []string) bool {
-	return len(path) >= 3 && path[1] == "settings"
+func isSettingsBlock(path []string) bool {
+	return len(path) == 3 && path[1] == "settings"
+}
+
+func underSettings(path []string) bool {
+	return len(path) > 3 && path[1] == "settings"
 }
 
 func (a *keyAudit) expand(task keyTask) {
 	joined := strings.Join(task.path, ".")
-	if slices.Contains(changeableKeys, joined) || slices.Contains(a.judged, joined) {
+	if slices.Contains(changeableKeys, joined) || slices.Contains(a.otherForms, joined) {
 		return
 	}
-	if len(task.path) == 3 && inSettingsBlock(task.path) && !slices.Contains(a.audited, joined) {
+	if isSettingsBlock(task.path) && !slices.Contains(a.enforcedBlocks, joined) {
 		return
 	}
 	task.present = task.present && task.got != nil
@@ -132,7 +131,7 @@ func (a *keyAudit) expand(task keyTask) {
 		return
 	}
 	if _, owned := a.owned[joined]; owned {
-		if !inSettingsBlock(task.path) {
+		if !underSettings(task.path) {
 			a.addedElements(task, joined)
 		}
 		return

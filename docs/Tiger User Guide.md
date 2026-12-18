@@ -70,31 +70,33 @@ The baseline sets govet's `enable-all` for the shadow check TS-S14 needs and dis
 `fieldalignment`, which orders struct fields by size, a thing no Tiger rule asks for.
 `tiger golangci` reports a `govet.disable` list that is missing or names any other analyzer.
 
-The audit compares every key with the baseline and names the one that differs. A config may
-change only the two `enable` lists, `linters.default`, `issues.uniq-by-line`,
-`linters.exclusions.rules`, `run.timeout`, `run.concurrency`, the `output` block, and the
-template's tuning keys: depguard's `rules.baseline` and `rules.reflect.files`, exhaustruct's
-`include`, mnd's `ignored-numbers`, varnamelen's `ignore-names` and `ignore-decls`, and gci's
-`custom-order`. It may also add keys that hide nothing the baseline reports:
-`linters.exclusions.generated: strict` or `disable`, the `common-false-positives` preset,
-`warn-unused` under either `exclusions` block, and golangci-lint's own defaults `run.tests: true`
-and `issues.new: false`. Any other key that differs is a finding. Some of those keys, such as
-`linters.exclusions.paths` or `run.tests: false`, hide findings while every linter still looks
-turned on.
+Outside the settings blocks of linters tiger doesn't enforce, the audit compares every key with
+the baseline and names the one that differs. A config may change only the two `enable` lists,
+`linters.default`, `issues.uniq-by-line`, `linters.exclusions.rules`, `run.timeout`,
+`run.concurrency`, the `output` block, and the baseline's per-project keys: depguard's
+`rules.baseline` and `rules.reflect.files`, exhaustruct's `include`, mnd's `ignored-numbers`,
+varnamelen's `ignore-names` and `ignore-decls`, and gci's `custom-order`. It may also add keys
+that hide nothing the baseline reports: `linters.exclusions.generated: strict` or `disable`, the
+`common-false-positives` preset, `warn-unused` under either `exclusions` block, and
+golangci-lint's own defaults `run.tests: true` and `issues.new: false`. Any other key that differs
+is a finding. Some of those keys, such as `linters.exclusions.paths` or `run.tests: false`, hide
+findings while every linter still looks turned on.
 
-Under `linters.settings` and `formatters.settings`, the settings block of a linter or formatter
-an auto rule uses holds only the keys tiger's rules name, plus the tuning keys above. A key such
-as wrapcheck's `extra-ignore-sigs: ["("]` switches the check off, so any other key is a finding.
-A rule's list may still gain elements, such as one more `forbidigo` ban. The block of a linter
-no auto rule uses, or one listed under `linters.disable`, is yours.
+Under `linters.settings` and `formatters.settings`, the settings block of a linter or formatter an
+auto rule uses, and that `linters.disable` doesn't list, holds only the keys tiger's rules name,
+their other forms (such as gocritic's `enabled-tags` and `disabled-checks`), and the per-project
+keys above. A key such as wrapcheck's `extra-ignore-sigs: ["("]` switches the check off, so any
+other key is a finding. A rule's list may still gain elements, such as one more `forbidigo` ban.
+The block of a linter no auto rule uses, or one listed under `linters.disable`, is yours.
 
-An entry you add to `linters.exclusions.rules` that names a linter an auto rule uses, or names
-no linter at all, which golangci-lint applies to every linter, needs a literal character in its
-`path`, `text` or `source`. An entry such as `{path: .*, linters: [wrapcheck]}` drops that
-linter's findings in every file, so the audit names it. A waiver such as
-`{path: ^internal/client/, linters: [mnd]}` or `{text: "^fieldalignment:", linters: [govet]}`
-passes. `path-except` doesn't count, because it names what stays reported. The test can't tell a
-broad pattern that holds a literal, such as `\.go$`, from a narrow one.
+An entry you add to `linters.exclusions.rules` needs a literal character in its `path`, `text` or
+`source` when it names a linter an auto rule uses and `linters.disable` doesn't list, or when it
+names no linter (golangci-lint then applies it to every linter). An entry such as
+`{path: .*, linters: [wrapcheck]}` waives that linter in every file, so the audit names it. A
+waiver such as `{path: ^internal/client/, linters: [mnd]}` or
+`{text: "^fieldalignment:", linters: [govet]}` passes. `path-except` doesn't count, because it
+names what stays reported. The audit can't tell a broad pattern that holds a literal, such as
+`\.go$`, from a narrow one.
 
 The baseline needs some entries in `linters.exclusions.rules`, such as the `_test\.go`
 exclusion for `wrapcheck`. Your config has such an entry when one of its entries:

@@ -371,7 +371,7 @@ func TestGolangciGeneratedConfigMergesSharedReviveRules(t *testing.T) {
 //
 // Goal: a config stricter or larger than the baseline still conforms: an
 // extra linter, an extra list-of-maps element, an extra map key under the
-// settings of a linter no auto rule names, which stay the repo's own, and an
+// settings of a linter no auto rule uses, which stays the repo's own, and an
 // integer written where the baseline holds a float (5 for 5.0) add no finding.
 func TestGolangciAuditPassesExtrasBeyondTheBaseline(t *testing.T) {
 	dir := t.TempDir()

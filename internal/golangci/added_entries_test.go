@@ -32,39 +32,42 @@ func TestGolangciAuditRejectsABlanketExclusion(t *testing.T) {
 			entry: "            - path: .*\n" +
 				"              linters: [wrapcheck, forbidigo]\n",
 			want: "linters.exclusions.rules holds {linters: [wrapcheck, forbidigo], path: .*}, " +
-				"which drops the findings of wrapcheck, forbidigo in every file — narrow its " +
-				"path, text or source to the files or lines it waives, or list wrapcheck, " +
-				"forbidigo under linters.disable\n",
+				"which waives wrapcheck, forbidigo with no path, text or source that holds a " +
+				"literal character — narrow its path, text or source to the files or lines it " +
+				"waives, or list wrapcheck, forbidigo under linters.disable\n",
 		},
 		{
 			name:  "noPattern",
 			entry: "            - linters: [gosec]\n",
-			want: "linters.exclusions.rules holds {linters: [gosec]}, which drops the findings " +
-				"of gosec in every file — narrow its path, text or source to the files or lines " +
-				"it waives, or list gosec under linters.disable\n",
+			want: "linters.exclusions.rules holds {linters: [gosec]}, which waives gosec with no " +
+				"path, text or source that holds a literal character — narrow its path, text " +
+				"or source to the files or lines it waives, or list gosec under " +
+				"linters.disable\n",
 		},
 		{
 			name:  "noLintersList",
 			entry: "            - text: ^.+$\n",
-			want: "linters.exclusions.rules holds {text: ^.+$}, which has no linters list and " +
-				"so drops every linter's findings in every file — narrow its path, text or " +
-				"source to the files or lines it waives\n",
+			want: "linters.exclusions.rules holds {text: ^.+$}, which names no linter, so it " +
+				"waives every linter with no path, text or source that holds a literal " +
+				"character — narrow its path, text or source to the files or lines it waives\n",
 		},
 		{
 			name: "onlyPathExcept",
 			entry: "            - path-except: _test\\.go\n" +
 				"              linters: [mnd]\n",
 			want: "linters.exclusions.rules holds {linters: [mnd], path-except: _test\\.go}, " +
-				"which drops the findings of mnd in every file — narrow its path, text or " +
-				"source to the files or lines it waives, or list mnd under linters.disable\n",
+				"which waives mnd with no path, text or source that holds a literal character " +
+				"— narrow its path, text or source to the files or lines it waives, or list " +
+				"mnd under linters.disable\n",
 		},
 		{
-			name: "otherLinterNamedBeside",
+			name: "messageNamesOnlyAutoRuleLinters",
 			entry: "            - path: .*\n" +
 				"              linters: [misspell, ireturn]\n",
 			want: "linters.exclusions.rules holds {linters: [misspell, ireturn], path: .*}, " +
-				"which drops the findings of ireturn in every file — narrow its path, text or " +
-				"source to the files or lines it waives, or list ireturn under linters.disable\n",
+				"which waives ireturn with no path, text or source that holds a literal " +
+				"character — narrow its path, text or source to the files or lines it waives, " +
+				"or list ireturn under linters.disable\n",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -77,12 +80,13 @@ func TestGolangciAuditRejectsABlanketExclusion(t *testing.T) {
 	}
 }
 
-// TestGolangciAuditPassesANarrowExclusion covers the waivers repos add today.
+// TestGolangciAuditPassesANarrowExclusion covers exclusion entries that waive
+// a linter for some files or lines.
 //
-// Goal: an entry with a literal character in its path, text or source passes,
-// as do entries for linters no auto rule uses or that linters.disable lists.
-// The waivers are the shapes in use in an adopter's config: a path and a
-// source line, text alone with no path, and a directory under testdata/.
+// Goal: an entry with a literal character in its path, text or source passes
+// (a path and a source line, text alone, a testdata/ directory, a literal only
+// in source, a test-file waiver for two gocritic checks), as do entries for
+// linters no auto rule uses or that linters.disable lists.
 func TestGolangciAuditPassesANarrowExclusion(t *testing.T) {
 	for _, test := range []struct {
 		name  string
@@ -106,6 +110,13 @@ func TestGolangciAuditPassesANarrowExclusion(t *testing.T) {
 			edits: [][2]string{{exclusionRules, exclusionRules +
 				"            - text: \"^fieldalignment:\"\n" +
 				"              linters: [govet]\n"}},
+		},
+		{
+			name: "testFileGocriticChecks",
+			edits: [][2]string{{exclusionRules, exclusionRules +
+				"            - path: _test\\.go\n" +
+				"              text: (hugeParam|rangeValCopy)\n" +
+				"              linters: [gocritic]\n"}},
 		},
 		{
 			name: "literalOnlyInSource",
@@ -272,6 +283,203 @@ func TestGolangciAuditPassesSettingsItDoesNotJudge(t *testing.T) {
 					"            forbid:\n                - pattern: ^os\\.Exit$\n",
 				},
 			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := run(t, "golangci", "-C", initThenEdit(t, test.edits...))
+			assert.Equal(t, command.ExitClean, got.code)
+			assert.Empty(t, got.stdout)
+			assert.Empty(t, got.stderr)
+		})
+	}
+}
+
+// TestGolangciAuditRejectsABlanketExclusionInOtherShapes covers exclusion
+// entries whose patterns or linters list take a less common form.
+//
+// Goal: a pattern that doesn't compile holds no literal; a linters list that
+// also names a disabled linter still finds the audited one, and names only
+// that one; and a linters value written as a single name, which golangci-lint
+// loads as a one-element list, is judged like the list.
+func TestGolangciAuditRejectsABlanketExclusionInOtherShapes(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		edits [][2]string
+		want  string
+	}{
+		{
+			name: "patternThatDoesNotCompile",
+			edits: [][2]string{{exclusionRules, exclusionRules +
+				"            - path: (\n" +
+				"              linters: [wrapcheck]\n"}},
+			want: "linters.exclusions.rules holds {linters: [wrapcheck], path: (}, which waives " +
+				"wrapcheck with no path, text or source that holds a literal character — " +
+				"narrow its path, text or source to the files or lines it waives, or list " +
+				"wrapcheck under linters.disable\n",
+		},
+		{
+			name: "emptyLintersList",
+			edits: [][2]string{{exclusionRules, exclusionRules +
+				"            - path: .*\n" +
+				"              text: .+\n" +
+				"              linters: []\n"}},
+			want: "linters.exclusions.rules holds {linters: [], path: .*, text: .+}, which names " +
+				"no linter, so it waives every linter with no path, text or source that holds a " +
+				"literal character — narrow its path, text or source to the files or lines it " +
+				"waives\n",
+		},
+		{
+			name: "noLintersListAndAPathWithNoLiteral",
+			edits: [][2]string{{exclusionRules, exclusionRules +
+				"            - path: .*\n" +
+				"              text: .+\n"}},
+			want: "linters.exclusions.rules holds {path: .*, text: .+}, which names no linter, " +
+				"so it waives every linter with no path, text or source that holds a literal " +
+				"character — narrow its path, text or source to the files or lines it waives\n",
+		},
+		{
+			name: "disabledLinterNamedBeside",
+			edits: [][2]string{
+				{"        - wrapcheck\n", ""},
+				{defaultStandard, wrapcheckOff},
+				{exclusionRules, exclusionRules +
+					"            - path: .*\n" +
+					"              linters: [wrapcheck, forbidigo]\n"},
+			},
+			want: "linters.exclusions.rules holds {linters: [wrapcheck, forbidigo], path: .*}, " +
+				"which waives forbidigo with no path, text or source that holds a literal " +
+				"character — narrow its path, text or source to the files or lines it waives, " +
+				"or list forbidigo under linters.disable\n",
+		},
+		{
+			name: "lintersWrittenAsOneName",
+			edits: [][2]string{{exclusionRules, exclusionRules +
+				"            - path: .*\n" +
+				"              linters: wrapcheck\n"}},
+			want: "linters.exclusions.rules holds {linters: wrapcheck, path: .*}, which waives " +
+				"wrapcheck with no path, text or source that holds a literal character — " +
+				"narrow its path, text or source to the files or lines it waives, or list " +
+				"wrapcheck under linters.disable\n",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := run(t, "golangci", "-C", initThenEdit(t, test.edits...))
+			assert.Equal(t, command.ExitFindings, got.code)
+			assert.Equal(t, test.want+"tiger: 1 auto rules unenforced\n", got.stdout)
+			assert.Empty(t, got.stderr)
+		})
+	}
+}
+
+// TestGolangciAuditPassesAnExclusionItDoesNotJudge covers exclusion entries
+// the audit leaves alone.
+//
+// Goal: an entry with no linters list whose text holds a literal, an entry
+// naming a formatter (formatters take no linters.exclusions entry), and an
+// element that isn't a map add no finding.
+func TestGolangciAuditPassesAnExclusionItDoesNotJudge(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		edits [][2]string
+	}{
+		{
+			name: "noLintersListWithLiteralText",
+			edits: [][2]string{{exclusionRules, exclusionRules +
+				"            - path: .*\n" +
+				"              text: \"^fieldalignment:\"\n"}},
+		},
+		{
+			name: "formatter",
+			edits: [][2]string{{exclusionRules, exclusionRules +
+				"            - path: .*\n" +
+				"              linters: [gofumpt]\n"}},
+		},
+		{
+			name:  "elementThatIsNotAMap",
+			edits: [][2]string{{exclusionRules, exclusionRules + "            - wrapcheck\n"}},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := run(t, "golangci", "-C", initThenEdit(t, test.edits...))
+			assert.Equal(t, command.ExitClean, got.code)
+			assert.Empty(t, got.stdout)
+			assert.Empty(t, got.stderr)
+		})
+	}
+}
+
+// TestGolangciAuditRejectsAFormatterUnderLintersDisableNotItsExclusion covers
+// a formatter listed under linters.disable with a blanket exclusion beside.
+//
+// Goal: linters.disable can't exempt a formatter, so the audit reports the
+// disable entry and adds no exclusion finding for it.
+func TestGolangciAuditRejectsAFormatterUnderLintersDisableNotItsExclusion(t *testing.T) {
+	got := run(t, "golangci", "-C", initThenEdit(t,
+		[2]string{defaultStandard, defaultStandard + "    disable:\n        - gofumpt\n"},
+		[2]string{exclusionRules, exclusionRules +
+			"            - path: .*\n" +
+			"              linters: [gofumpt]\n"},
+	))
+	assert.Equal(t, command.ExitFindings, got.code)
+	assert.Equal(t, "TS-L01: linters.disable lists gofumpt, a formatter, so golangci-lint "+
+		"refuses to load the config — remove gofumpt from linters.disable\n"+
+		"tiger: 1 auto rules unenforced\n", got.stdout)
+	assert.Empty(t, got.stderr)
+}
+
+// TestGolangciAuditRejectsASettingBesideARegistryKey covers keys added under
+// an ancestor of a registry path in an audited block.
+//
+// Goal: govet.settings holds the registry's shadow.strict, but a new analyzer
+// block beside it is not a registry key, so tiger golangci exits 1 and names
+// it.
+func TestGolangciAuditRejectsASettingBesideARegistryKey(t *testing.T) {
+	got := run(t, "golangci", "-C", initThenEdit(t, [2]string{
+		"            settings:\n                shadow:\n",
+		"            settings:\n" +
+			"                printf:\n                    funcs: [Logf]\n" +
+			"                shadow:\n",
+	}))
+	assert.Equal(t, command.ExitFindings, got.code)
+	assert.Equal(t, "linters.settings.govet.settings.printf.funcs is set, but tiger's "+
+		"baseline doesn't set it — remove linters.settings.govet.settings.printf.funcs\n"+
+		"tiger: 1 auto rules unenforced\n", got.stdout)
+	assert.Empty(t, got.stderr)
+}
+
+// TestGolangciAuditPassesKeysInsideARegistryValue covers keys the registry
+// names through Alternatives, Disabled, or a Setting.Path whose value holds
+// more keys.
+//
+// Goal: gocritic enable-all (an Alternatives path), disabled-tags (a Disabled
+// path) and a desc beside depguard's reflect ban (inside a Setting.Path's
+// value) add no finding.
+func TestGolangciAuditPassesKeysInsideARegistryValue(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		edits [][2]string
+	}{
+		{
+			name: "gocriticEnableAll",
+			edits: [][2]string{{
+				"            enabled-checks:\n",
+				"            enable-all: true\n            enabled-checks:\n",
+			}},
+		},
+		{
+			name: "gocriticDisabledTags",
+			edits: [][2]string{{
+				"            enabled-checks:\n",
+				"            disabled-tags: [experimental]\n            enabled-checks:\n",
+			}},
+		},
+		{
+			name: "depguardBanDesc",
+			edits: [][2]string{{
+				"                        - pkg: reflect\n",
+				"                        - pkg: reflect\n" +
+					"                          desc: Reflection moves errors to run time.\n",
+			}},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
