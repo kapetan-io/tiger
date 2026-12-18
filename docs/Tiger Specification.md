@@ -836,7 +836,7 @@ Enforce. `errcheck` (auto) plus `review` for deferred-close-with-named-return.
 Why. A named result returned implicitly is a value the reader must reconstruct from the whole function.
 Enforce. `nakedret` with `max-func-lines: 0` (auto).
 
-**`TS-E09` An error our own module returned goes back as it is.**
+**`TS-E09` An error from this module goes back as it is.**
 Why. Double wrapping produces messages nobody can read. The capture already recorded where the
 error entered the module, so a second wrap adds a prefix per caller and nothing a reader can use.
 Return the error untouched, or add only a field with `errors.With("key", v).Wrap(err)`.
@@ -1659,7 +1659,7 @@ that cannot fill the third column does not go in.
 | TS-E06 | Minimize return arity | B3 | Sub |
 | TS-E07 | Close errors on writable resources are checked | B2 | Sub |
 | TS-E08 | No naked returns | B3 | Sub |
-| TS-E09 | An error our own module returned goes back as it is | B2, B7 | Sub |
+| TS-E09 | An error from this module goes back as it is | B2, B7 | Sub |
 | TS-C01 | Prefer a single owner goroutine over shared memory with... | B8, B4, B3 | Sub |
 | TS-C02 | Every goroutine starts through a group that waits for it | B1, B8 | Sub |
 | TS-C03 | Goroutine leaks fail the test suite | B1 | Sub |

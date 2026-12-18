@@ -1519,6 +1519,25 @@ module's own error type, and an error that comes from the module on one path and
 outside it on another. A second wrap in a `_test.go` file or a generated file is not
 reported.
 
+**More second wraps it misses:** an error held in a variable whose address is passed to a
+call, a wrap inside a function literal of an error the enclosing function holds, an error
+from a function literal called where it is written, and a new error built from the old
+one's text, as in `fmt.Errorf("checking: %s", err.Error())`.
+
+**Where it reports code that may be right:**
+
+- A function of the module that only runs its caller's function and returns that error,
+  such as a retry helper, counts as a call into the module. A wrap of its result is
+  reported even when it is the only capture of an outside error. Capture the error inside
+  the function passed in.
+- A function of the module with no body, bound with `go:linkname` or written in assembly,
+  counts the same way.
+- Format verbs are not read, so `fmt.Errorf("unexpected type %T", err)` is reported
+  though the new error holds none of the old one.
+- For an error made in the same function with `errors.New` or `fmt.Errorf`, the finding
+  still says "which our own module already captured". Read it as "which our own module
+  made".
+
 ## Layout and directives
 
 <!-- rule: TS-L05 -->
