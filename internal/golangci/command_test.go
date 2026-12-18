@@ -370,7 +370,8 @@ func TestGolangciGeneratedConfigMergesSharedReviveRules(t *testing.T) {
 // TestGolangciAuditPassesExtrasBeyondTheBaseline covers the audit contract.
 //
 // Goal: a config stricter or larger than the baseline still conforms: an
-// extra linter, an extra list-of-maps element, an extra map key, and an
+// extra linter, an extra list-of-maps element, an extra map key under the
+// settings of a linter no auto rule names, which stay the repo's own, and an
 // integer written where the baseline holds a float (5 for 5.0) add no finding.
 func TestGolangciAuditPassesExtrasBeyondTheBaseline(t *testing.T) {
 	dir := t.TempDir()
@@ -387,7 +388,7 @@ func TestGolangciAuditPassesExtrasBeyondTheBaseline(t *testing.T) {
 		},
 		{
 			"            package-average: 5.0\n",
-			"            package-average: 5\n            extra-key: true\n",
+			"            package-average: 5\n        misspell:\n            extra-key: true\n",
 		},
 	} {
 		require.Contains(t, config, edit[0])

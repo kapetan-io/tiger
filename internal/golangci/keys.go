@@ -17,8 +17,13 @@ var changeableKeys = []string{
 	"linters.default",
 	"issues.uniq-by-line",
 	"linters.exclusions.rules",
-	"linters.settings",
-	"formatters.settings",
+	"linters.settings.depguard.rules.baseline",
+	"linters.settings.depguard.rules.reflect.files",
+	"linters.settings.exhaustruct.include",
+	"linters.settings.mnd.ignored-numbers",
+	"linters.settings.varnamelen.ignore-decls",
+	"linters.settings.varnamelen.ignore-names",
+	"formatters.settings.gci.custom-order",
 	"run.timeout",
 	"run.concurrency",
 	"output",
@@ -44,12 +49,17 @@ type keyTask struct {
 type keyAudit struct {
 	work     []keyTask
 	owned    map[string][]*auto.AutoRule
+	judged   []string
+	audited  []string
 	disabled []string
 	findings []Finding
 }
 
 func verifyKeys(document map[string]any, module string, disabled []string) []Finding {
-	audit := &keyAudit{owned: ruleOwnedKeys(), disabled: disabled}
+	audit := &keyAudit{
+		owned: ruleOwnedKeys(), judged: ruleJudgedKeys(),
+		audited: auditedBlocks(disabled), disabled: disabled,
+	}
 	audit.work = []keyTask{{
 		want: baselineDocument(module), got: document, wanted: true, present: true,
 	}}
@@ -73,9 +83,46 @@ func ruleOwnedKeys() map[string][]*auto.AutoRule {
 	return owned
 }
 
+func ruleJudgedKeys() []string {
+	judged := []string{}
+	autoRules := auto.AutoRules()
+	for i := range autoRules {
+		for j := range autoRules[i].Settings {
+			setting := &autoRules[i].Settings[j]
+			for k := range setting.Alternatives {
+				judged = append(judged, strings.Join(setting.Alternatives[k].Path, "."))
+			}
+			for _, disabler := range setting.Disabled {
+				judged = append(judged, strings.Join(disabler.Path, "."))
+			}
+		}
+	}
+	return judged
+}
+
+func auditedBlocks(disabled []string) []string {
+	audited := []string{}
+	autoRules := auto.AutoRules()
+	for i := range autoRules {
+		rule := &autoRules[i]
+		if rule.Section == auto.SectionLinters && slices.Contains(disabled, rule.Linter) {
+			continue
+		}
+		audited = append(audited, rule.Section+".settings."+rule.Linter)
+	}
+	return audited
+}
+
+func inSettingsBlock(path []string) bool {
+	return len(path) >= 3 && path[1] == "settings"
+}
+
 func (a *keyAudit) expand(task keyTask) {
 	joined := strings.Join(task.path, ".")
-	if slices.Contains(changeableKeys, joined) {
+	if slices.Contains(changeableKeys, joined) || slices.Contains(a.judged, joined) {
+		return
+	}
+	if len(task.path) == 3 && inSettingsBlock(task.path) && !slices.Contains(a.audited, joined) {
 		return
 	}
 	task.present = task.present && task.got != nil
@@ -85,7 +132,9 @@ func (a *keyAudit) expand(task keyTask) {
 		return
 	}
 	if _, owned := a.owned[joined]; owned {
-		a.addedElements(task, joined)
+		if !inSettingsBlock(task.path) {
+			a.addedElements(task, joined)
+		}
 		return
 	}
 	wantMap, wantIsMap := task.want.(map[string]any)
