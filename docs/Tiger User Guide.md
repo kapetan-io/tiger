@@ -486,7 +486,7 @@ golangci-lint's own behavior applies:
 - **TS-E09 behaves the same.** It trusts only calls into the package's own module. golangci-lint
   tells the plugin which module each package belongs to and carries facts between packages, so a
   second wrap of an error from another package of the module is reported under the plugin as
-  under `tiger check`.
+  under `tiger check`, and a wrap of an error from a module nested below it is not.
 - **TS-T12's sweep of test files is CLI-only.** `tiger check` also reads each checked package's
   `_test.go` files from disk and reports internal test files the analyzer did not. The plugin
   does not.

@@ -22,3 +22,17 @@ func wrapFuncLiteralCall(key string) error {
 	}
 	return nil
 }
+
+// known-miss: a local function variable with two definitions has no single
+// callee, so the call through it is unproven even when one of them is a
+// function of this module.
+func wrapFuncVariableWithTwoDefinitions(key string, lenient bool) error {
+	check := validate
+	if lenient {
+		check = func(string) error { return nil }
+	}
+	if err := check(key); err != nil {
+		return errors.Errorf("checking: %w", err)
+	}
+	return nil
+}

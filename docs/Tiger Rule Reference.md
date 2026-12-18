@@ -1521,8 +1521,12 @@ reported.
 
 **More second wraps it misses:** an error held in a variable whose address is passed to a
 call, a wrap inside a function literal of an error the enclosing function holds, an error
-from a function literal called where it is written, and a new error built from the old
-one's text, as in `fmt.Errorf("checking: %s", err.Error())`.
+from a function literal called where it is written, a local function variable with more
+than one definition, and a new error built from the old one's text, as in
+`fmt.Errorf("checking: %s", err.Error())`. A wrap that takes several arguments is missed
+when any of them could hold an error tiger cannot prove, so
+`fmt.Errorf("checking %v: %w", extra, err)` with `extra` of type `any` is silent even when
+`err` came from the module.
 
 **Where it reports code that may be right:**
 
