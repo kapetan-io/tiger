@@ -112,6 +112,15 @@ jobs:
             ~/go/pkg/mod
           key: go-test-${{ github.sha }}
           restore-keys: go-test-
+      # internal/golangci runs the real golangci-lint over a fixture module to
+      # prove the generated wrapcheck and forbidigo settings, and fails without it.
+      - id: golangci
+        uses: actions/cache@v4
+        with:
+          path: ~/go/bin/golangci-lint
+          key: golangci-lint-${{ runner.os }}-${{ env.GOLANGCI_LINT_VERSION }}-${{ hashFiles('go.mod') }}
+      - if: steps.golangci.outputs.cache-hit != 'true'
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${{ env.GOLANGCI_LINT_VERSION }}
       - run: go vet ./...
       - run: go test ./...
       # ./... skips the nested assert module (docs/Tiger Source Layout.md,
@@ -145,7 +154,10 @@ jobs:
   # break loading while go.mod's Go stays green (ENG-753). This job runs the
   # tests under Go 1.27 so a later export-data bump fails here first. It
   # leaves out the IO list's completeness test, which checks the list against
-  # go.mod's Go release only, so a call Go 1.27 adds fails once go.mod moves.
+  # go.mod's Go release only, so a call Go 1.27 adds fails once go.mod moves,
+  # and the capture settings test, which tests golangci-lint's handling of the
+  # generated settings, not Go's export data, so this job installs no
+  # golangci-lint for it.
   test-go127:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.test == 'true') }}
@@ -155,7 +167,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27'
-      - run: go test -skip '^TestEveryExportedCallIsListed$' ./...
+      - run: go test -skip '^(TestEveryExportedCallIsListed|TestGeneratedCaptureSettingsUnderGolangciLint)$' ./...
       - name: assert module
         working-directory: assert
         run: go test -count=1 ./...

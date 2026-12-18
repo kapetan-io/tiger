@@ -7,10 +7,12 @@ package auto
 
 import (
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/kapetan-io/tiger/assert"
+	"github.com/kapetan-io/tiger/internal/capture"
 	"github.com/kapetan-io/tiger/internal/worklist"
 )
 
@@ -181,11 +183,62 @@ var autoRules = []AutoRule{
 	},
 	{
 		RuleID: "TS-E03", Linter: "errorlint", Section: SectionLinters,
-		Title: "wrap once with %w, compare with errors.Is and errors.As",
+		Title: "compare errors with errors.Is and errors.As",
 	},
 	{
 		RuleID: "TS-E03", Linter: "wrapcheck", Section: SectionLinters,
-		Title: "wrap errors crossing package boundaries",
+		Title: "capture where an error enters",
+		Settings: []Setting{
+			{
+				Path: []string{"linters", "settings", "wrapcheck", "ignore-sigs"},
+				Want: []any{"func fmt.Errorf(", "func errors.New(", "func errors.Join("},
+			},
+			{
+				Path: []string{"linters", "settings", "wrapcheck", "ignore-sig-regexps"},
+				Want: []any{
+					`^func (\(\*)?` + regexp.QuoteMeta(capture.Package) +
+						`(\.Attrs\))?\.(Wrap|Errorf?)\(`,
+				},
+			},
+			{
+				Path: []string{"linters", "settings", "wrapcheck", "ignore-package-globs"},
+				Want: []any{ModuleToken + "{,/*}"},
+			},
+			{
+				Path:     ExclusionRulesPath(),
+				Want:     []any{exclusion{linter: "wrapcheck", path: `_test\.go`}.entry()},
+				Contains: true,
+				Reason:   "tests return errors as they are",
+			},
+		},
+	},
+	{
+		RuleID: "TS-E03", Linter: "forbidigo", Section: SectionLinters,
+		Title: "make new errors with the capture package",
+		Settings: []Setting{
+			{
+				Path: []string{"linters", "settings", "forbidigo", "forbid"},
+				Want: []any{
+					ban(`^fmt\.Errorf$`,
+						"TS-E03. Make the error with errors.Errorf from "+capture.Package+
+							", which records where it was made. An error from this module "+
+							"goes back as it is."),
+					banIn(`^errors\.New$`, pkgPattern(`^errors$`),
+						"TS-E03. Import "+capture.Package+" in place of errors. A sentinel "+
+							"keeps errors.New; an error made at a return takes errors.Error, "+
+							"which records where."),
+				},
+				Contains: true,
+			},
+			{
+				Path: ExclusionRulesPath(),
+				Want: []any{
+					exclusion{linter: "forbidigo", path: `_test\.go`, text: `TS-E03\.`}.entry(),
+				},
+				Contains: true,
+				Reason:   "tests make errors any way",
+			},
+		},
 	},
 	{
 		RuleID: "TS-E04", Linter: "errname", Section: SectionLinters,
@@ -440,6 +493,30 @@ type banMessage string
 
 func ban(pattern string, msg banMessage) map[string]any {
 	return map[string]any{"pattern": pattern, "msg": string(msg)}
+}
+
+type pkgPattern string
+
+func banIn(pattern string, pkg pkgPattern, msg banMessage) map[string]any {
+	return map[string]any{"pattern": pattern, "pkg": string(pkg), "msg": string(msg)}
+}
+
+func ExclusionRulesPath() []string {
+	return []string{SectionLinters, "exclusions", "rules"}
+}
+
+type exclusion struct {
+	linter string
+	path   string
+	text   string
+}
+
+func (e exclusion) entry() map[string]any {
+	entry := map[string]any{"path": e.path, "linters": []any{e.linter}}
+	if e.text != "" {
+		entry["text"] = e.text
+	}
+	return entry
 }
 
 func AutoRules() []AutoRule {

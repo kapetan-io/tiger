@@ -33,6 +33,7 @@ driver runs once after every package has been visited (ADR-0010).
 | `internal/command/` | A subcommand's contract with the shell: its output streams, the exit codes, and the shape of `-h` output. |
 | `internal/rules/` | The rule registry, the single source of the rule set. The binary's analyzer set, the finish functions, the corpus meta-tests, severity and the computed-facts table are all derived from it. |
 | `internal/rules/auto/` | The auto rules, each bound to its golangci-lint linter and baseline settings. The `tiger golangci` audit and the `--init` generator are derived from them. |
+| `internal/capture/` | The import path of the one package a repo following tiger captures errors with. The auto rule registry builds the capture settings from it. |
 | `internal/golangci/` | `tiger golangci`: audits a project's golangci-lint config against the auto-rule baseline, and generates that baseline with `--init` or `--print`. |
 | `internal/analyzers/` | The 29 analyzers, one package per analyzer, each with its corpus (failure-mode fires, compliant rewrite silent, known misses marked): an `analysistest` corpus for a per-package rule, a small module under `testdata/module/` run through the tiger driver for a whole-program rule. |
 | `internal/analyzers/internal/` | What several analyzers share. `ssalib` holds the `go/ssa` call-graph walks `norecursion` uses. `assertpkg` recognizes tiger's assert package by import path. `invariants` collects invariant consts and assert calls. `attach` resolves which directive is attached to a node. The loop rules share `condition` (the terms of a condition), `counter` (a loop's counter terms), `intrange` (an integer type's range), `mutation` (what can change a variable inside a declaration) and `cancel` (a loop that runs until its context is cancelled). The goroutine and wait rules share `ownership` (whether package code can reach a close, send or `Wait`) and `stopcase` (a select's stop case). |
@@ -67,7 +68,9 @@ CI runs `go vet ./...`, `go test ./...`, golangci-lint at Stage 0 (the auto rule
 positives, per the specification's adoption ladder) plus gocritic's `hugeParam` and `rangeValCopy`
 (TS-M03, so Tiger passes large structs by pointer as it tells adopters to) and `tiger check ./...` over this
 repository against the committed `tiger.budget.yaml`, and every pattern must pass `tiger check`
-with zero findings. A doc meta-test in `internal/rules` keeps the
+with zero findings. `go test ./...` needs `golangci-lint` on PATH: the `internal/golangci` contract
+test runs it over a fixture module and fails without it. CI installs the version in
+`GOLANGCI_LINT_VERSION`. A doc meta-test in `internal/rules` keeps the
 [Rule Reference](Tiger%20Rule%20Reference.md) in lockstep with the registry.
 
 ## Changing assert

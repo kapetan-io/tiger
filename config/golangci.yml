@@ -30,7 +30,7 @@ linters:
     - gochecknoinits    # TS-S10 no init()
     - gochecknoglobals  # TS-S11 no package-level mutable state
     - depguard          # TS-S12 package bans
-    - forbidigo         # TS-C08, TS-T01, TS-T04, TS-C05, TS-I08, TS-S18 function bans
+    - forbidigo         # TS-C08, TS-T01, TS-T04, TS-C05, TS-I08, TS-S18, TS-E03 function bans
     - exhaustruct       # TS-S15 every struct field named
     - mnd               # TS-S16 no magic numbers
     - gosec             # TS-S19 G115 integer conversion
@@ -40,8 +40,8 @@ linters:
     - wastedassign      # TS-S13 dead assignments
 
     # Errors
-    - errorlint         # TS-E03 %w and errors.Is/As
-    - wrapcheck         # TS-E03 wrap errors crossing package boundaries
+    - errorlint         # TS-E03 compare with errors.Is and errors.As
+    - wrapcheck         # TS-E03 capture where an error enters the module
     - errname           # TS-E04 ErrFoo and FooError
     - nilnil            # TS-E05 no (nil, nil)
     - ireturn           # TS-E06 do not return interfaces
@@ -152,7 +152,7 @@ linters:
             - pkg: unsafe
               desc: TS-S12. Allowed only in internal/sys.
             - pkg: github.com/pkg/errors
-              desc: TS-E03. Use the standard library, wrap with %w.
+              desc: TS-E03. Capture with github.com/kapetan-io/errors, which records where.
         reflect:
           # TS-S12. Banned in every package, internal/sys included.
           files:
@@ -162,8 +162,9 @@ linters:
               desc: TS-S12. Reflection moves errors to run time and allocates doing it.
 
     forbidigo:
-      # TS-C08, TS-T01, TS-T04, TS-C05, TS-I08, TS-S18. depguard works on packages,
-      # forbidigo works on identifiers, which is what you need for time.Now and friends.
+      # TS-C08, TS-T01, TS-T04, TS-C05, TS-I08, TS-S18, TS-E03. depguard works on
+      # packages, forbidigo works on identifiers, which is what you need for
+      # time.Now and friends.
       analyze-types: true
       forbid:
         - pattern: '^time\.Sleep$'
@@ -188,6 +189,13 @@ linters:
           msg: TS-I08. Use the structured logger so output has a level and a destination.
         - pattern: '^panic$'
           msg: TS-S18. Use the assert package so there is one crash path.
+        # TS-E03. pkg limits the ban to the standard errors package, so the
+        # capture package's errors.New stays allowed for a sentinel.
+        - pattern: '^fmt\.Errorf$'
+          msg: TS-E03. Make the error with errors.Errorf from github.com/kapetan-io/errors, which records where it was made. An error from this module goes back as it is.
+        - pattern: '^errors\.New$'
+          pkg: '^errors$'
+          msg: TS-E03. Import github.com/kapetan-io/errors in place of errors. A sentinel keeps errors.New; an error made at a return takes errors.Error, which records where.
 
     gocritic:
       enabled-tags:
@@ -213,11 +221,20 @@ linters:
         - stdlib
 
     wrapcheck:
+      # TS-E03. Capture an error where it enters the module, with
+      # github.com/kapetan-io/errors. forbidigo reports fmt.Errorf and the
+      # standard errors.New, with the edit, so wrapcheck skips them. The
+      # capture package has no Join, so errors.Join stays allowed.
       ignore-sigs:
-        - .Errorf(
-        - errors.New(
-        - errors.Join(
-        - .Wrap(
+        - func fmt.Errorf(
+        - func errors.New(
+        - func errors.Join(
+      ignore-sig-regexps:
+        - ^func (\(\*)?github\.com/kapetan-io/errors(\.Attrs\))?\.(Wrap|Errorf?)\(
+      # An error from the module's own code goes back as it is. Replace myrepo
+      # with your module path; {,/*} covers the root package and every other.
+      ignore-package-globs:
+        - myrepo{,/*}
 
     varnamelen:
       # TS-N02. The allowlist is the whole rule. Every name here is one that a
@@ -319,6 +336,12 @@ linters:
           - varnamelen
           - exhaustruct
           - wrapcheck
+
+      # TS-E03. Tests make errors any way. The text keeps the other bans.
+      - path: _test\.go
+        linters:
+          - forbidigo
+        text: 'TS-E03\.'
 
       # TS-T04. time.Sleep stays banned in tests, that is the whole point of
       # testing/synctest, but a test clock legitimately calls time.Now.

@@ -43,7 +43,7 @@ type keyTask struct {
 
 type keyAudit struct {
 	work     []keyTask
-	owned    map[string]*auto.AutoRule
+	owned    map[string][]*auto.AutoRule
 	disabled []string
 	findings []Finding
 }
@@ -61,12 +61,13 @@ func verifyKeys(document map[string]any, module string, disabled []string) []Fin
 	return audit.findings
 }
 
-func ruleOwnedKeys() map[string]*auto.AutoRule {
-	owned := map[string]*auto.AutoRule{}
+func ruleOwnedKeys() map[string][]*auto.AutoRule {
+	owned := map[string][]*auto.AutoRule{}
 	autoRules := auto.AutoRules()
 	for i := range autoRules {
 		for j := range autoRules[i].Settings {
-			owned[strings.Join(autoRules[i].Settings[j].Path, ".")] = &autoRules[i]
+			joined := strings.Join(autoRules[i].Settings[j].Path, ".")
+			owned[joined] = append(owned[joined], &autoRules[i])
 		}
 	}
 	return owned
@@ -156,7 +157,8 @@ func (a *keyAudit) addedElements(task keyTask, joined string) {
 		if slices.Contains(wanted, element) || slices.Contains(harmlessValues[joined], element) {
 			continue
 		}
-		rule := a.owned[joined]
+		owners := a.owned[joined]
+		rule := owners[len(owners)-1]
 		a.findings = append(a.findings, Finding{
 			RuleID: rule.RuleID,
 			Linter: rule.Linter,
@@ -217,7 +219,9 @@ func (a *keyAudit) spacedNames(names []string) {
 
 func (a *keyAudit) ownsKeyUnder(joined string) bool {
 	for _, owned := range slices.Sorted(maps.Keys(a.owned)) {
-		reported := !slices.Contains(a.disabled, a.owned[owned].Linter)
+		reported := slices.ContainsFunc(a.owned[owned], func(rule *auto.AutoRule) bool {
+			return !slices.Contains(a.disabled, rule.Linter)
+		})
 		if reported && strings.HasPrefix(owned, joined+".") {
 			return true
 		}
