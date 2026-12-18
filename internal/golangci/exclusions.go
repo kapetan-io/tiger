@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 
 	"github.com/kapetan-io/tiger/assert"
 	"github.com/kapetan-io/tiger/internal/rules/auto"
+	"github.com/kapetan-io/tiger/internal/worklist"
 )
 
 var coveringEntryKeys = []string{"linters", "path", "text"}
@@ -99,4 +101,121 @@ func describeExclusion(rule *auto.AutoRule, exclusion map[string]any) string {
 	default:
 		return described + fmt.Sprintf(" with text %v", text)
 	}
+}
+
+var narrowingKeys = []string{"path", "text", "source"}
+
+func blanketExclusions(document map[string]any, disabled []string) []Finding {
+	got, found := lookup(document, auto.ExclusionRulesPath())
+	entries, isList := got.([]any)
+	if !found || !isList {
+		return nil
+	}
+	enforced := enforcedLinters(disabled)
+	findings := []Finding{}
+	for _, element := range entries {
+		entry, isEntry := element.(map[string]any)
+		if !isEntry || narrowed(entry) {
+			continue
+		}
+		names, _ := disabledNames(entry["linters"])
+		hasLinters := len(names) > 0
+		named := []string{}
+		for _, name := range names {
+			if slices.Contains(enforced, name) {
+				named = append(named, name)
+			}
+		}
+		if hasLinters && len(named) == 0 {
+			continue
+		}
+		message := lintersMessage(entry, named)
+		if !hasLinters {
+			message = everyLinterMessage(entry)
+		}
+		if key := brokenPattern(entry); key != "" {
+			message = brokenPatternMessage(entry, key)
+		}
+		findings = append(findings, Finding{Message: message})
+	}
+	return findings
+}
+
+func enforcedLinters(disabled []string) []string {
+	linters := []string{}
+	for _, rule := range enforcedRules(disabled) {
+		if rule.Section == auto.SectionLinters && !slices.Contains(linters, rule.Linter) {
+			linters = append(linters, rule.Linter)
+		}
+	}
+	return linters
+}
+
+func narrowed(entry map[string]any) bool {
+	if brokenPattern(entry) != "" {
+		return false
+	}
+	for _, key := range narrowingKeys {
+		pattern, isText := entry[key].(string)
+		if isText && holdsLiteral(pattern) {
+			return true
+		}
+	}
+	return false
+}
+
+func brokenPattern(entry map[string]any) string {
+	for _, key := range narrowingKeys {
+		pattern, isText := entry[key].(string)
+		if _, err := syntax.Parse(pattern, syntax.Perl); isText && err != nil {
+			return key
+		}
+	}
+	return ""
+}
+
+func brokenPatternMessage(entry map[string]any, key string) string {
+	return fmt.Sprintf("%s holds %s, whose %s isn't a regular expression golangci-lint can "+
+		"compile — fix the pattern", strings.Join(auto.ExclusionRulesPath(), "."), inline(entry),
+		key)
+}
+
+func holdsLiteral(pattern string) bool {
+	parsed, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return false
+	}
+	work := []*syntax.Regexp{parsed}
+	i := 0
+	for ; i < len(work) && i < worklist.NodesMax; i++ {
+		if work[i].Op == syntax.OpLiteral {
+			return true
+		}
+		work = append(work, work[i].Sub...)
+	}
+	assert.Ok(i == len(work), "holdsLiteral: worklist reached worklist.NodesMax")
+	return false
+}
+
+func everyLinterMessage(entry map[string]any) string {
+	return fmt.Sprintf("%s holds %s, which names no linter, so it waives every linter "+
+		"with no path, text or source that holds a literal character — narrow its path, text "+
+		"or source to the files or lines it waives", strings.Join(auto.ExclusionRulesPath(), "."),
+		inline(entry))
+}
+
+func lintersMessage(entry map[string]any, named []string) string {
+	linters := strings.Join(named, ", ")
+	return fmt.Sprintf("%s holds %s, which waives %s with no path, text or source that holds "+
+		"a literal character — narrow its path, text or source to the files or lines it "+
+		"waives, or list %s under linters.disable", strings.Join(auto.ExclusionRulesPath(), "."),
+		inline(entry), linters, linters)
+}
+
+func inline(entry map[string]any) string {
+	fields := []string{}
+	for _, key := range slices.Sorted(maps.Keys(entry)) {
+		fields = append(fields, key+": "+strings.ReplaceAll(formatWant(entry[key]), "\n", " "))
+	}
+	return "{" + strings.Join(fields, ", ") + "}"
 }

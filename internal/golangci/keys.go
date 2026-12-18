@@ -17,8 +17,13 @@ var changeableKeys = []string{
 	"linters.default",
 	"issues.uniq-by-line",
 	"linters.exclusions.rules",
-	"linters.settings",
-	"formatters.settings",
+	"linters.settings.depguard.rules.baseline",
+	"linters.settings.depguard.rules.reflect.files",
+	"linters.settings.exhaustruct.include",
+	"linters.settings.mnd.ignored-numbers",
+	"linters.settings.varnamelen.ignore-decls",
+	"linters.settings.varnamelen.ignore-names",
+	"formatters.settings.gci.custom-order",
 	"run.timeout",
 	"run.concurrency",
 	"output",
@@ -42,14 +47,19 @@ type keyTask struct {
 }
 
 type keyAudit struct {
-	work     []keyTask
-	owned    map[string][]*auto.AutoRule
-	disabled []string
-	findings []Finding
+	work           []keyTask
+	owned          map[string][]*auto.AutoRule
+	otherForms     []string
+	enforcedBlocks []string
+	disabled       []string
+	findings       []Finding
 }
 
 func verifyKeys(document map[string]any, module string, disabled []string) []Finding {
-	audit := &keyAudit{owned: ruleOwnedKeys(), disabled: disabled}
+	audit := &keyAudit{
+		owned: ruleOwnedKeys(), otherForms: ruleOtherFormKeys(),
+		enforcedBlocks: enforcedBlocks(disabled), disabled: disabled,
+	}
 	audit.work = []keyTask{{
 		want: baselineDocument(module), got: document, wanted: true, present: true,
 	}}
@@ -73,9 +83,50 @@ func ruleOwnedKeys() map[string][]*auto.AutoRule {
 	return owned
 }
 
+func ruleOtherFormKeys() []string {
+	otherForms := []string{}
+	autoRules := auto.AutoRules()
+	for i := range autoRules {
+		for j := range autoRules[i].Settings {
+			setting := &autoRules[i].Settings[j]
+			for k := range setting.Alternatives {
+				otherForms = append(otherForms, strings.Join(setting.Alternatives[k].Path, "."))
+			}
+			for _, disabler := range setting.Disabled {
+				otherForms = append(otherForms, strings.Join(disabler.Path, "."))
+			}
+		}
+	}
+	return otherForms
+}
+
+func enforcedBlocks(disabled []string) []string {
+	blocks := []string{}
+	for _, rule := range enforcedRules(disabled) {
+		blocks = append(blocks, rule.Section+".settings."+rule.Linter)
+	}
+	return blocks
+}
+
+func isSettingsBlock(path []string) bool {
+	return len(path) == 3 && inSettingsSection(path)
+}
+
+func underSettings(path []string) bool {
+	return len(path) > 3 && inSettingsSection(path)
+}
+
+func inSettingsSection(path []string) bool {
+	return (path[0] == auto.SectionLinters || path[0] == auto.SectionFormatters) &&
+		path[1] == "settings"
+}
+
 func (a *keyAudit) expand(task keyTask) {
 	joined := strings.Join(task.path, ".")
-	if slices.Contains(changeableKeys, joined) {
+	if slices.Contains(changeableKeys, joined) || slices.Contains(a.otherForms, joined) {
+		return
+	}
+	if isSettingsBlock(task.path) && !slices.Contains(a.enforcedBlocks, joined) {
 		return
 	}
 	task.present = task.present && task.got != nil
@@ -85,7 +136,9 @@ func (a *keyAudit) expand(task keyTask) {
 		return
 	}
 	if _, owned := a.owned[joined]; owned {
-		a.addedElements(task, joined)
+		if !underSettings(task.path) {
+			a.addedElements(task, joined)
+		}
 		return
 	}
 	wantMap, wantIsMap := task.want.(map[string]any)
@@ -173,6 +226,9 @@ func disabledNames(value any) ([]string, bool) {
 	case nil:
 		return nil, true
 	case string:
+		if value == "" {
+			return nil, true
+		}
 		return strings.Split(value, ","), true
 	case []any:
 		names := []string{}

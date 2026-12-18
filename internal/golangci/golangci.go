@@ -50,15 +50,11 @@ func Verify(dir string) ([]Finding, error) {
 	}
 	disabled := disabledLinters(document)
 	findings := []Finding{}
-	autoRules := auto.AutoRules()
-	for i := range autoRules {
-		rule := &autoRules[i]
-		if rule.Section == auto.SectionLinters && slices.Contains(disabled, rule.Linter) {
-			continue
-		}
+	for _, rule := range enforcedRules(disabled) {
 		findings = append(findings, verifyRule(document, rule, module)...)
 	}
 	findings = append(findings, verifyKeys(document, module, disabled)...)
+	findings = append(findings, blanketExclusions(document, disabled)...)
 	sort.Slice(findings, func(i, j int) bool {
 		coded := findings[i].RuleID != ""
 		if coded != (findings[j].RuleID != "") {
@@ -73,6 +69,19 @@ func Verify(dir string) ([]Finding, error) {
 		return findings[i].Message < findings[j].Message
 	})
 	return findings, nil
+}
+
+func enforcedRules(disabled []string) []*auto.AutoRule {
+	enforced := []*auto.AutoRule{}
+	autoRules := auto.AutoRules()
+	for i := range autoRules {
+		rule := &autoRules[i]
+		if rule.Section == auto.SectionLinters && slices.Contains(disabled, rule.Linter) {
+			continue
+		}
+		enforced = append(enforced, rule)
+	}
+	return enforced
 }
 
 func verifyRule(document map[string]any, rule *auto.AutoRule, module string) []Finding {
