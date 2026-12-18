@@ -490,3 +490,60 @@ func TestGolangciAuditPassesKeysInsideARegistryValue(t *testing.T) {
 		})
 	}
 }
+
+// TestGolangciAuditReportsASettingsKeyOutsideLintersAndFormatters covers the
+// free settings blocks.
+//
+// Goal: only linters.settings and formatters.settings hold blocks a repo may
+// fill for linters tiger doesn't enforce. A settings key under any other
+// top-level key, such as Linters, which golangci-lint reads as linters, is
+// still compared with the baseline.
+func TestGolangciAuditReportsASettingsKeyOutsideLintersAndFormatters(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		edit [2]string
+		want string
+	}{
+		{
+			name: "capitalisedLinters",
+			edit: [2]string{
+				"version: \"2\"\n",
+				"version: \"2\"\nLinters:\n    settings:\n        errcheck:\n" +
+					"            check-blank: false\n",
+			},
+			want: "Linters.settings.errcheck.check-blank is set, but tiger's baseline doesn't " +
+				"set it — remove Linters.settings.errcheck.check-blank\n",
+		},
+		{
+			name: "run",
+			edit: [2]string{
+				"version: \"2\"\n",
+				"version: \"2\"\nrun:\n    settings:\n        foo: 1\n",
+			},
+			want: "run.settings.foo is set, but tiger's baseline doesn't set it — remove " +
+				"run.settings.foo\n",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := run(t, "golangci", "-C", initThenEdit(t, test.edit))
+			assert.Equal(t, command.ExitFindings, got.code)
+			assert.Equal(t, test.want+"tiger: 1 auto rules unenforced\n", got.stdout)
+			assert.Empty(t, got.stderr)
+		})
+	}
+}
+
+// TestGolangciAuditRejectsANullLintersList covers an exclusion whose linters
+// key holds no value.
+//
+// Goal: golangci-lint applies an entry with linters: null to every linter, as
+// it does one with no linters key, so the audit names it.
+func TestGolangciAuditRejectsANullLintersList(t *testing.T) {
+	got := run(t, "golangci", "-C", initThenEdit(t, [2]string{exclusionRules, exclusionRules +
+		"            - path: .*\n" +
+		"              text: .+\n" +
+		"              linters:\n"}))
+	assert.Equal(t, command.ExitFindings, got.code)
+	assert.Contains(t, got.stdout, "which names no linter, so it waives every linter")
+	assert.Empty(t, got.stderr)
+}

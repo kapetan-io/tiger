@@ -109,11 +109,16 @@ func enforcedBlocks(disabled []string) []string {
 }
 
 func isSettingsBlock(path []string) bool {
-	return len(path) == 3 && path[1] == "settings"
+	return len(path) == 3 && inSettingsSection(path)
 }
 
 func underSettings(path []string) bool {
-	return len(path) > 3 && path[1] == "settings"
+	return len(path) > 3 && inSettingsSection(path)
+}
+
+func inSettingsSection(path []string) bool {
+	return (path[0] == auto.SectionLinters || path[0] == auto.SectionFormatters) &&
+		path[1] == "settings"
 }
 
 func (a *keyAudit) expand(task keyTask) {
