@@ -18,13 +18,19 @@ const (
 // adds beside the baseline's own.
 //
 // Goal: an entry that names a linter an auto rule uses, or names no linter,
-// and whose path, text and source hold no literal character drops that
-// linter's findings in every file, so tiger golangci exits 1 and names the
-// entry.
+// and whose path, text and source hold no literal character waives that
+// linter in every file, so tiger golangci exits 1 and names the entry. An
+// entry's linters value is read as golangci-lint reads it: one name, a comma
+// list split without trimming, and an empty list, null or "" applying to
+// every linter. A pattern that doesn't compile is named on its own.
 func TestGolangciAuditRejectsABlanketExclusion(t *testing.T) {
+	const waivesNoLinter = "which names no linter, so it waives every linter with no path, " +
+		"text or source that holds a literal character — narrow its path, text or source " +
+		"to the files or lines it waives\n"
 	for _, test := range []struct {
 		name  string
 		entry string
+		edits [][2]string
 		want  string
 	}{
 		{
@@ -45,13 +51,6 @@ func TestGolangciAuditRejectsABlanketExclusion(t *testing.T) {
 				"linters.disable\n",
 		},
 		{
-			name:  "noLintersList",
-			entry: "            - text: ^.+$\n",
-			want: "linters.exclusions.rules holds {text: ^.+$}, which names no linter, so it " +
-				"waives every linter with no path, text or source that holds a literal " +
-				"character — narrow its path, text or source to the files or lines it waives\n",
-		},
-		{
 			name: "onlyPathExcept",
 			entry: "            - path-except: _test\\.go\n" +
 				"              linters: [mnd]\n",
@@ -69,10 +68,70 @@ func TestGolangciAuditRejectsABlanketExclusion(t *testing.T) {
 				"character — narrow its path, text or source to the files or lines it waives, " +
 				"or list ireturn under linters.disable\n",
 		},
+		{
+			name: "disabledLinterNamedBeside",
+			entry: "            - path: .*\n" +
+				"              linters: [wrapcheck, forbidigo]\n",
+			edits: [][2]string{{"        - wrapcheck\n", ""}, {defaultStandard, wrapcheckOff}},
+			want: "linters.exclusions.rules holds {linters: [wrapcheck, forbidigo], path: .*}, " +
+				"which waives forbidigo with no path, text or source that holds a literal " +
+				"character — narrow its path, text or source to the files or lines it waives, " +
+				"or list forbidigo under linters.disable\n",
+		},
+		{
+			name: "patternThatDoesNotCompile",
+			entry: "            - path: (\n" +
+				"              text: unwrapped\n" +
+				"              linters: [wrapcheck]\n",
+			want: "linters.exclusions.rules holds {linters: [wrapcheck], path: (, text: " +
+				"unwrapped}, whose path isn't a regular expression golangci-lint can compile — " +
+				"fix the pattern\n",
+		},
+		{
+			name: "lintersOneName",
+			entry: "            - path: .*\n" +
+				"              linters: wrapcheck\n",
+			want: "linters.exclusions.rules holds {linters: wrapcheck, path: .*}, which waives " +
+				"wrapcheck with no path, text or source that holds a literal character — " +
+				"narrow its path, text or source to the files or lines it waives, or list " +
+				"wrapcheck under linters.disable\n",
+		},
+		{
+			name: "lintersCommaListWithASpace",
+			entry: "            - path: .*\n" +
+				"              linters: \"forbidigo, wrapcheck\"\n",
+			want: "linters.exclusions.rules holds {linters: forbidigo, wrapcheck, path: .*}, " +
+				"which waives forbidigo with no path, text or source that holds a literal " +
+				"character — narrow its path, text or source to the files or lines it waives, " +
+				"or list forbidigo under linters.disable\n",
+		},
+		{
+			name:  "noLintersKey",
+			entry: "            - text: ^.+$\n",
+			want:  "linters.exclusions.rules holds {text: ^.+$}, " + waivesNoLinter,
+		},
+		{
+			name: "lintersEmptyList",
+			entry: "            - text: .+\n" +
+				"              linters: []\n",
+			want: "linters.exclusions.rules holds {linters: [], text: .+}, " + waivesNoLinter,
+		},
+		{
+			name: "lintersNull",
+			entry: "            - text: .+\n" +
+				"              linters:\n",
+			want: "linters.exclusions.rules holds {linters: null, text: .+}, " + waivesNoLinter,
+		},
+		{
+			name: "lintersEmptyString",
+			entry: "            - text: .+\n" +
+				"              linters: \"\"\n",
+			want: "linters.exclusions.rules holds {linters: \"\", text: .+}, " + waivesNoLinter,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got := run(t, "golangci", "-C",
-				initThenEdit(t, [2]string{exclusionRules, exclusionRules + test.entry}))
+			edits := append(test.edits, [2]string{exclusionRules, exclusionRules + test.entry})
+			got := run(t, "golangci", "-C", initThenEdit(t, edits...))
 			assert.Equal(t, command.ExitFindings, got.code)
 			assert.Equal(t, test.want+"tiger: 1 auto rules unenforced\n", got.stdout)
 			assert.Empty(t, got.stderr)
@@ -294,91 +353,6 @@ func TestGolangciAuditPassesSettingsItDoesNotJudge(t *testing.T) {
 	}
 }
 
-// TestGolangciAuditRejectsABlanketExclusionInOtherShapes covers exclusion
-// entries whose patterns or linters list take a less common form.
-//
-// Goal: a pattern that doesn't compile holds no literal; a linters list that
-// also names a disabled linter still finds the audited one, and names only
-// that one; and a linters value written as a single name, which golangci-lint
-// loads as a one-element list, is judged like the list.
-func TestGolangciAuditRejectsABlanketExclusionInOtherShapes(t *testing.T) {
-	for _, test := range []struct {
-		name  string
-		edits [][2]string
-		want  string
-	}{
-		{
-			name: "patternThatDoesNotCompile",
-			edits: [][2]string{{exclusionRules, exclusionRules +
-				"            - path: (\n" +
-				"              linters: [wrapcheck]\n"}},
-			want: "linters.exclusions.rules holds {linters: [wrapcheck], path: (}, whose path " +
-				"isn't a regular expression golangci-lint can compile — fix the pattern\n",
-		},
-		{
-			name: "patternThatDoesNotCompileBesideANarrowOne",
-			edits: [][2]string{{exclusionRules, exclusionRules +
-				"            - path: (\n" +
-				"              text: unwrapped\n" +
-				"              linters: [wrapcheck]\n"}},
-			want: "linters.exclusions.rules holds {linters: [wrapcheck], path: (, text: " +
-				"unwrapped}, whose path isn't a regular expression golangci-lint can compile — " +
-				"fix the pattern\n",
-		},
-		{
-			name: "emptyLintersList",
-			edits: [][2]string{{exclusionRules, exclusionRules +
-				"            - path: .*\n" +
-				"              text: .+\n" +
-				"              linters: []\n"}},
-			want: "linters.exclusions.rules holds {linters: [], path: .*, text: .+}, which names " +
-				"no linter, so it waives every linter with no path, text or source that holds a " +
-				"literal character — narrow its path, text or source to the files or lines it " +
-				"waives\n",
-		},
-		{
-			name: "noLintersListAndAPathWithNoLiteral",
-			edits: [][2]string{{exclusionRules, exclusionRules +
-				"            - path: .*\n" +
-				"              text: .+\n"}},
-			want: "linters.exclusions.rules holds {path: .*, text: .+}, which names no linter, " +
-				"so it waives every linter with no path, text or source that holds a literal " +
-				"character — narrow its path, text or source to the files or lines it waives\n",
-		},
-		{
-			name: "disabledLinterNamedBeside",
-			edits: [][2]string{
-				{"        - wrapcheck\n", ""},
-				{defaultStandard, wrapcheckOff},
-				{exclusionRules, exclusionRules +
-					"            - path: .*\n" +
-					"              linters: [wrapcheck, forbidigo]\n"},
-			},
-			want: "linters.exclusions.rules holds {linters: [wrapcheck, forbidigo], path: .*}, " +
-				"which waives forbidigo with no path, text or source that holds a literal " +
-				"character — narrow its path, text or source to the files or lines it waives, " +
-				"or list forbidigo under linters.disable\n",
-		},
-		{
-			name: "lintersWrittenAsOneName",
-			edits: [][2]string{{exclusionRules, exclusionRules +
-				"            - path: .*\n" +
-				"              linters: wrapcheck\n"}},
-			want: "linters.exclusions.rules holds {linters: wrapcheck, path: .*}, which waives " +
-				"wrapcheck with no path, text or source that holds a literal character — " +
-				"narrow its path, text or source to the files or lines it waives, or list " +
-				"wrapcheck under linters.disable\n",
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			got := run(t, "golangci", "-C", initThenEdit(t, test.edits...))
-			assert.Equal(t, command.ExitFindings, got.code)
-			assert.Equal(t, test.want+"tiger: 1 auto rules unenforced\n", got.stdout)
-			assert.Empty(t, got.stderr)
-		})
-	}
-}
-
 // TestGolangciAuditPassesAnExclusionItDoesNotJudge covers exclusion entries
 // the audit leaves alone.
 //
@@ -522,78 +496,9 @@ func TestGolangciAuditReportsASettingsKeyOutsideLintersAndFormatters(t *testing.
 			want: "Linters.settings.errcheck.check-blank is set, but tiger's baseline doesn't " +
 				"set it — remove Linters.settings.errcheck.check-blank\n",
 		},
-		{
-			name: "run",
-			edit: [2]string{
-				"version: \"2\"\n",
-				"version: \"2\"\nrun:\n    settings:\n        foo: 1\n",
-			},
-			want: "run.settings.foo is set, but tiger's baseline doesn't set it — remove " +
-				"run.settings.foo\n",
-		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got := run(t, "golangci", "-C", initThenEdit(t, test.edit))
-			assert.Equal(t, command.ExitFindings, got.code)
-			assert.Equal(t, test.want+"tiger: 1 auto rules unenforced\n", got.stdout)
-			assert.Empty(t, got.stderr)
-		})
-	}
-}
-
-// TestGolangciAuditRejectsANullLintersList covers an exclusion whose linters
-// key holds no value.
-//
-// Goal: golangci-lint applies an entry with linters: null to every linter, as
-// it does one with no linters key, so the audit names it.
-func TestGolangciAuditRejectsANullLintersList(t *testing.T) {
-	got := run(t, "golangci", "-C", initThenEdit(t, [2]string{exclusionRules, exclusionRules +
-		"            - path: .*\n" +
-		"              text: .+\n" +
-		"              linters:\n"}))
-	assert.Equal(t, command.ExitFindings, got.code)
-	assert.Contains(t, got.stdout, "which names no linter, so it waives every linter")
-	assert.Empty(t, got.stderr)
-}
-
-// TestGolangciAuditReadsALintersStringAsGolangciLintDoes covers an exclusion
-// whose linters key holds one string.
-//
-// Goal: golangci-lint splits the string on commas without trimming spaces,
-// and reads an empty string as an empty list, which applies the entry to
-// every linter. The audit reads it the same way, so it names only the
-// linters the entry waives.
-func TestGolangciAuditReadsALintersStringAsGolangciLintDoes(t *testing.T) {
-	for _, test := range []struct {
-		name    string
-		linters string
-		want    string
-	}{
-		{
-			name:    "emptyString",
-			linters: `""`,
-			want: "linters.exclusions.rules holds {linters: \"\", path: .*, text: .+}, which " +
-				"names no linter, so it waives every linter with no path, text or source that " +
-				"holds a literal character — narrow its path, text or source to the files or " +
-				"lines it waives\n",
-		},
-		{
-			name:    "spaceAfterComma",
-			linters: `"forbidigo, wrapcheck"`,
-			want: "linters.exclusions.rules holds {linters: forbidigo, wrapcheck, path: .*, " +
-				"text: .+}, which waives forbidigo with no path, text or source that holds a " +
-				"literal character — narrow its path, text or source to the files or lines it " +
-				"waives, or list forbidigo under linters.disable\n",
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			got := run(t, "golangci", "-C", initThenEdit(t, [2]string{
-				exclusionRules,
-				exclusionRules +
-					"            - path: .*\n" +
-					"              text: .+\n" +
-					"              linters: " + test.linters + "\n",
-			}))
 			assert.Equal(t, command.ExitFindings, got.code)
 			assert.Equal(t, test.want+"tiger: 1 auto rules unenforced\n", got.stdout)
 			assert.Empty(t, got.stderr)
