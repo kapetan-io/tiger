@@ -33,6 +33,7 @@ import (
 	"github.com/kapetan-io/tiger/internal/analyzers/paniccheck"
 	"github.com/kapetan-io/tiger/internal/analyzers/poolzero"
 	"github.com/kapetan-io/tiger/internal/analyzers/returnarity"
+	"github.com/kapetan-io/tiger/internal/analyzers/rewrap"
 	"github.com/kapetan-io/tiger/internal/analyzers/sametypeparams"
 	"github.com/kapetan-io/tiger/internal/analyzers/selectctx"
 	"github.com/kapetan-io/tiger/internal/analyzers/skipcheck"
@@ -161,6 +162,11 @@ var customRules = []CustomRule{
 		Category: "TS-E06", RuleID: "TS-E06", Analyzer: returnarity.Analyzer,
 		Severity: SeverityBlocking,
 		Title:    "minimize return arity",
+	},
+	{
+		Category: "TS-E09", RuleID: "TS-E09", Analyzer: rewrap.Analyzer,
+		Severity: SeverityBlocking,
+		Title:    "an error from this module goes back as it is",
 	},
 	{
 		Category: "TS-L09", RuleID: "TS-L09", Analyzer: directives.Analyzer,

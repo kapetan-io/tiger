@@ -72,7 +72,7 @@ func LoadWith(dir string, file *ReachFile) (Inventory, error) {
 		underRun: map[string]bool{},
 	}
 	if err := file.ready(); err != nil {
-		return Inventory{}, fmt.Errorf("standard library reach: %w", err)
+		return Inventory{}, err
 	}
 	patterns := append([]string{"./..."}, load.outsideSource(graph, file)...)
 	loaded, err := loadWithGo("", &packages.Config{

@@ -63,7 +63,7 @@ func (b *bodyReach) reaches(start *ssa.Function) (bool, error) {
 		}
 	}
 	if i == maxWalk && i < len(queue) {
-		return false, errWalkTooLarge
+		return false, fmt.Errorf("%s: %w", start, errWalkTooLarge)
 	}
 	for _, fn := range queue {
 		b.known[fn] = false

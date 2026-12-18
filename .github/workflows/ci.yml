@@ -406,6 +406,19 @@ jobs:
           # so each absence check exits explicitly.
           if grep -q "pure/pure.go" findings.txt; then exit 1; fi
           if grep -q "gone" findings.txt; then exit 1; fi
+      # TS-E09 trusts only calls into the package's own module, so it fires
+      # across packages only when the plugin's runner names the module.
+      - name: second wrap across packages surfaces through the plugin
+        working-directory: testdata/plugin-rewrap
+        run: |
+          set +e
+          ../../bin/tiger-gcl run ./... > findings.txt 2>&1
+          code=$?
+          set -e
+          cat findings.txt
+          test "$code" -eq 1
+          grep -q "produce/produce.go.*TS-E09.*store.Read" findings.txt
+          if grep -q "store/store.go" findings.txt; then exit 1; fi
       # Releases ship the tiger binary next to the plugin, because the patterns
       # live in the binary and a plugin-only adopter has no other way to read one.
       - name: the plugin's pattern pointer names a pattern the shipped tiger prints

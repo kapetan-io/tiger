@@ -55,9 +55,9 @@ func Run(args []string, streams command.Streams) int {
 		return changedFailure(streams, err)
 	}
 	file := callinventory.NewReachFile(*chdir)
-	report, err := compareRevisions(*chdir, &rev, file)
-	if err != nil {
-		return changedFailure(streams, err)
+	report, compared := compareRevisions(*chdir, &rev, file, streams)
+	if !compared {
+		return command.ExitOperational
 	}
 	if err := file.SaveError(); err != nil {
 		fmt.Fprintf(streams.Stderr, "tiger changed: cannot save the standard library reach file, "+
@@ -81,48 +81,70 @@ func Run(args []string, streams command.Streams) int {
 	return command.ExitClean
 }
 
+type baseSide struct {
+	inventory  callinventory.Inventory
+	err        error
+	loadFailed bool
+}
+
 func compareRevisions(
-	dir string, rev *revision.Comparison, file *callinventory.ReachFile,
-) (Report, error) {
+	dir string, rev *revision.Comparison, file *callinventory.ReachFile, streams command.Streams,
+) (Report, bool) {
 	headLabel := "head (" + revision.Short(rev.Head) + ")"
 	var group sync.WaitGroup
-	var base callinventory.Inventory
-	var baseErr error
-	group.Go(func() { base, baseErr = loadBase(rev, file) })
+	var base baseSide
+	group.Go(func() { base = loadBase(rev, file) })
 	head, headErr := callinventory.LoadWith(dir, file)
 	group.Wait()
 	if headErr != nil {
-		return Report{}, fmt.Errorf("cannot load the Go packages at %s: %w", headLabel, headErr)
+		loadFailure(streams, headLabel, headErr)
+		return Report{}, false
 	}
 	if len(head.Packages) == 0 {
-		return Report{}, noPackages(&head, headLabel)
+		changedFailure(streams, noPackages(&head, headLabel))
+		return Report{}, false
 	}
-	if baseErr != nil {
-		return Report{}, baseErr
+	if base.loadFailed {
+		loadFailure(streams, "base ("+revision.Short(rev.MergeBase)+")", base.err)
+		return Report{}, false
 	}
-	return Compare(&Sides{Base: base, Head: head}), nil
+	if base.err != nil {
+		changedFailure(streams, base.err)
+		return Report{}, false
+	}
+	return Compare(&Sides{Base: base.inventory, Head: head}), true
 }
 
-func loadBase(
-	rev *revision.Comparison, file *callinventory.ReachFile,
-) (inv callinventory.Inventory, err error) {
+func loadFailure(streams command.Streams, side string, err error) {
+	line := strings.Join(strings.Fields(err.Error()), " ")
+	fmt.Fprintf(streams.Stderr, "tiger changed: cannot load the Go packages at %s: %s\n", side,
+		line)
+}
+
+func loadBase(rev *revision.Comparison, file *callinventory.ReachFile) baseSide {
 	tree, err := rev.Extract()
 	if err != nil {
-		return inv, err
+		return baseSide{err: err}
 	}
-	defer func() { err = errors.Join(err, tree.Close()) }()
+	inventory, err := loadTree(&tree, file)
+	return baseSide{
+		inventory:  inventory,
+		err:        errors.Join(err, tree.Close()),
+		loadFailed: err != nil,
+	}
+}
+
+func loadTree(
+	tree *revision.Tree, file *callinventory.ReachFile,
+) (callinventory.Inventory, error) {
 	if !tree.Present {
-		return inv, nil
+		return callinventory.Inventory{}, nil
 	}
 	treeFile, err := file.For(tree.Dir)
-	if err == nil {
-		inv, err = callinventory.LoadWith(tree.Dir, treeFile)
-	}
 	if err != nil {
-		return inv, fmt.Errorf("cannot load the Go packages at base (%s): %w",
-			revision.Short(rev.MergeBase), err)
+		return callinventory.Inventory{}, err
 	}
-	return inv, nil
+	return callinventory.LoadWith(tree.Dir, treeFile)
 }
 
 func noPackages(inv *callinventory.Inventory, label string) error {

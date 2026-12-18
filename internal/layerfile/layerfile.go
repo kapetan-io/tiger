@@ -95,12 +95,16 @@ func Load(dir string) (*File, error) {
 		return nil, fmt.Errorf("%s: %w", FileName, err)
 	}
 	modulePath, err := module.ReadPath(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%s: no go.mod beside it, so its keys have no module to "+
+			"resolve against", FileName)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", FileName, err)
+		return nil, err
 	}
 	layout, err := module.ReadLayout(dir)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", FileName, err)
+		return nil, err
 	}
 	sum := sha256.Sum256(raw)
 	loaded := &File{
@@ -110,7 +114,7 @@ func Load(dir string) (*File, error) {
 		digest:   hex.EncodeToString(sum[:]),
 	}
 	if err := loaded.parse(raw); err != nil {
-		return nil, fmt.Errorf("%s: %w", FileName, err)
+		return nil, err
 	}
 	return loaded, nil
 }
@@ -128,8 +132,8 @@ func (f *File) parse(raw []byte) error {
 	}
 	var second yaml.Node
 	if err := decoder.Decode(&second); !errors.Is(err, io.EOF) {
-		return fmt.Errorf("line %d: a second YAML document starts here; keep every entry in one "+
-			"map", min(secondDocumentLine(raw, document.Line), last))
+		return lineError(min(secondDocumentLine(raw, document.Line), last),
+			"a second YAML document starts here; keep every entry in one map")
 	}
 	if len(document.Content) == 0 || blank(document.Content[0]) {
 		return nil
@@ -148,11 +152,11 @@ func (f *File) parse(raw []byte) error {
 		key := keyNode.Value
 		index := slices.IndexFunc(f.entries, func(e entry) bool { return e.key == key })
 		if index >= 0 {
-			return fmt.Errorf("line %d: %q is already defined at line %d", keyNode.Line, key,
-				f.entries[index].line)
+			return lineError(keyNode.Line, problemf("%q is already defined at line %d", key,
+				f.entries[index].line))
 		}
-		if err := f.validateEntry(key, names); err != nil {
-			return fmt.Errorf("line %d: %w", keyNode.Line, err)
+		if problem := f.validateEntry(key, names); problem != "" {
+			return lineError(keyNode.Line, problem)
 		}
 		f.entries = append(f.entries, entry{
 			key:   key,
@@ -178,9 +182,23 @@ func syntaxError(err error, last int) error {
 	number, message, _ := strings.Cut(rest, ": ")
 	line, convErr := strconv.Atoi(number)
 	if !found || convErr != nil {
-		return errors.New(text)
+		return fmt.Errorf("%s: %s", FileName, text)
 	}
-	return fmt.Errorf("line %d: %s", min(line, last), message)
+	return lineError(min(line, last), problem(message))
+}
+
+type problem string
+
+func problemf(format string, args ...any) problem {
+	return problem(fmt.Sprintf(format, args...))
+}
+
+func (p problem) of(key string) problem {
+	return problem(strconv.Quote(key) + ": " + string(p))
+}
+
+func lineError(line int, p problem) error {
+	return fmt.Errorf("%s: line %d: %s", FileName, line, p)
 }
 
 func secondDocumentLine(raw []byte, start int) int {
@@ -200,8 +218,7 @@ func blank(node *yaml.Node) bool {
 }
 
 func shapeError(line int) error {
-	return fmt.Errorf("line %d: expected entries like \"./store\": [database, ./internal/types]",
-		line)
+	return lineError(line, `expected entries like "./store": [database, ./internal/types]`)
 }
 
 type Coverage struct {
@@ -399,27 +416,26 @@ func (e entry) covers(dir string) bool {
 	return dir == keyed || strings.HasPrefix(dir, keyed+"/")
 }
 
-func (f *File) validateEntry(key string, names []string) error {
-	if err := validateKey(key); err != nil {
-		return err
+func (f *File) validateEntry(key string, names []string) problem {
+	if p := validateKey(key); p != "" {
+		return p
 	}
 	for i, name := range names {
 		if rel, inModule := f.relative(name); inModule {
-			return fmt.Errorf("%q: %q is this module; write it as %q", key, name,
-				packageKey(rel))
+			return problemf("%q is this module; write it as %q", name, packageKey(rel)).of(key)
 		}
-		if err := f.validateName(name); err != nil {
-			return fmt.Errorf("%q: %w", key, err)
+		if p := f.validateName(name); p != "" {
+			return p.of(key)
 		}
 		if nested := f.nestedModule(name); nested != "" {
-			return fmt.Errorf("%q: %q is in the nested module %s; name that module path", key,
-				name, nested)
+			return problemf("%q is in the nested module %s; name that module path", name,
+				nested).of(key)
 		}
 		if slices.Contains(names[:i], name) {
-			return fmt.Errorf("%q: %q is listed twice", key, name)
+			return problemf("%q is listed twice", name).of(key)
 		}
 	}
-	return nil
+	return ""
 }
 
 func (f *File) nestedModule(name string) module.Path {
@@ -430,16 +446,16 @@ func (f *File) nestedModule(name string) module.Path {
 	return f.nestedOwner(importPath(string(f.module) + "/" + dir))
 }
 
-func validateKey(key string) error {
+func validateKey(key string) problem {
 	if key == rootKey {
-		return nil
+		return ""
 	}
 	rest, found := strings.CutPrefix(key, modulePrefix)
 	dir := strings.TrimSuffix(rest, subtreeTail)
 	if !found || !cleanDir(dir) {
-		return fmt.Errorf("%q isn't a package; use \".\", \"./dir\" or \"./dir/...\"", key)
+		return problemf("%q isn't a package; use \".\", \"./dir\" or \"./dir/...\"", key)
 	}
-	return nil
+	return ""
 }
 
 func cleanDir(dir string) bool {
@@ -448,54 +464,54 @@ func cleanDir(dir string) bool {
 		!slices.Contains(strings.Split(dir, "/"), "...")
 }
 
-func (f *File) validateName(name string) error {
+func (f *File) validateName(name string) problem {
 	if name == rootKey || slices.Contains(impure, name) {
-		return nil
+		return ""
 	}
 	if strings.HasPrefix(name, modulePrefix) {
 		return validateModuleName(name)
 	}
 	if trimmed, found := strings.CutSuffix(name, subtreeTail); found {
-		return fmt.Errorf("%q: a module path already covers every path below it; write %q",
+		return problemf("%q: a module path already covers every path below it; write %q",
 			name, trimmed)
 	}
 	if strings.HasSuffix(name, "/") {
-		return fmt.Errorf("%q ends in a slash; write %q", name, strings.TrimRight(name, "/"))
+		return problemf("%q ends in a slash; write %q", name, strings.TrimRight(name, "/"))
 	}
 	if name == "C" {
-		return fmt.Errorf("%q is always allowed; remove it", name)
+		return problemf("%q is always allowed; remove it", name)
 	}
 	if err := gomodule.CheckImportPath(name); err != nil {
-		return fmt.Errorf("%q isn't an import path; write a module path like \"example.com/lib\"",
+		return problemf("%q isn't an import path; write a module path like \"example.com/lib\"",
 			name)
 	}
 	if !f.standard.contains(name) {
-		return nil
+		return ""
 	}
 	if root := impureSubtree(name); root != "" {
-		return fmt.Errorf("%q is under %s; name %q to allow it", name, root, root)
+		return problemf("%q is under %s; name %q to allow it", name, root, root)
 	}
-	return fmt.Errorf("%q is always allowed; remove it", name)
+	return problemf("%q is always allowed; remove it", name)
 }
 
-func validateModuleName(name string) error {
+func validateModuleName(name string) problem {
 	rest := strings.TrimPrefix(name, modulePrefix)
 	if dir, found := strings.CutSuffix(rest, "..."); found {
 		example := "./store"
 		if dir = strings.TrimSuffix(dir, "/"); cleanDir(dir) {
 			example = modulePrefix + dir
 		}
-		return fmt.Errorf("%q names a subtree, but a name is one package; list each package, "+
+		return problemf("%q names a subtree, but a name is one package; list each package, "+
 			"like %q", name, example)
 	}
 	if cleanDir(rest) {
-		return nil
+		return ""
 	}
 	example := "./store"
 	if cleaned := path.Clean(strings.TrimLeft(rest, "/")); cleanDir(cleaned) {
 		example = modulePrefix + cleaned
 	}
-	return fmt.Errorf("%q isn't a package of this module; write it like %q", name, example)
+	return problemf("%q isn't a package of this module; write it like %q", name, example)
 }
 
 func validateDistinct(entries []entry) error {
@@ -509,9 +525,9 @@ func validateDistinct(entries []entry) error {
 			if !broad.covers(dir) {
 				continue
 			}
-			return fmt.Errorf("line %d: %q and %q both cover %s — remove %q, or replace %q with "+
-				"one key per package", narrow.line, broad.key, narrow.key, packageKey(dir),
-				narrow.key, broad.key)
+			return lineError(narrow.line, problemf(
+				"%q and %q both cover %s — remove %q, or replace %q with one key per package",
+				broad.key, narrow.key, packageKey(dir), narrow.key, broad.key))
 		}
 	}
 	return nil
