@@ -312,10 +312,18 @@ func TestGolangciAuditRejectsABlanketExclusionInOtherShapes(t *testing.T) {
 			edits: [][2]string{{exclusionRules, exclusionRules +
 				"            - path: (\n" +
 				"              linters: [wrapcheck]\n"}},
-			want: "linters.exclusions.rules holds {linters: [wrapcheck], path: (}, which waives " +
-				"wrapcheck with no path, text or source that holds a literal character — " +
-				"narrow its path, text or source to the files or lines it waives, or list " +
-				"wrapcheck under linters.disable\n",
+			want: "linters.exclusions.rules holds {linters: [wrapcheck], path: (}, whose path " +
+				"isn't a regular expression golangci-lint can compile — fix the pattern\n",
+		},
+		{
+			name: "patternThatDoesNotCompileBesideANarrowOne",
+			edits: [][2]string{{exclusionRules, exclusionRules +
+				"            - path: (\n" +
+				"              text: unwrapped\n" +
+				"              linters: [wrapcheck]\n"}},
+			want: "linters.exclusions.rules holds {linters: [wrapcheck], path: (, text: " +
+				"unwrapped}, whose path isn't a regular expression golangci-lint can compile — " +
+				"fix the pattern\n",
 		},
 		{
 			name: "emptyLintersList",

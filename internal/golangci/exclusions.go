@@ -133,6 +133,9 @@ func blanketExclusions(document map[string]any, disabled []string) []Finding {
 		if !hasLinters {
 			message = everyLinterMessage(entry)
 		}
+		if key := brokenPattern(entry); key != "" {
+			message = brokenPatternMessage(entry, key)
+		}
 		findings = append(findings, Finding{Message: message})
 	}
 	return findings
@@ -149,6 +152,9 @@ func enforcedLinters(disabled []string) []string {
 }
 
 func narrowed(entry map[string]any) bool {
+	if brokenPattern(entry) != "" {
+		return false
+	}
 	for _, key := range narrowingKeys {
 		pattern, isText := entry[key].(string)
 		if isText && holdsLiteral(pattern) {
@@ -156,6 +162,22 @@ func narrowed(entry map[string]any) bool {
 		}
 	}
 	return false
+}
+
+func brokenPattern(entry map[string]any) string {
+	for _, key := range narrowingKeys {
+		pattern, isText := entry[key].(string)
+		if _, err := syntax.Parse(pattern, syntax.Perl); isText && err != nil {
+			return key
+		}
+	}
+	return ""
+}
+
+func brokenPatternMessage(entry map[string]any, key string) string {
+	return fmt.Sprintf("%s holds %s, whose %s isn't a regular expression golangci-lint can "+
+		"compile — fix the pattern", strings.Join(auto.ExclusionRulesPath(), "."), inline(entry),
+		key)
 }
 
 func holdsLiteral(pattern string) bool {

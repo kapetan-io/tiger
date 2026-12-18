@@ -95,7 +95,7 @@ names no linter (golangci-lint then applies it to every linter). An entry such a
 `{path: .*, linters: [wrapcheck]}` waives that linter in every file, so the audit names it. A
 waiver such as `{path: ^internal/client/, linters: [mnd]}` or
 `{text: "^fieldalignment:", linters: [govet]}` passes. `path-except` doesn't count, because it
-names what stays reported. The audit can't tell a broad pattern that holds a literal, such as
+names what stays reported. A pattern that doesn't compile is a finding too. The audit can't tell a broad pattern that holds a literal, such as
 `\.go$`, from a narrow one.
 
 The baseline needs some entries in `linters.exclusions.rules`, such as the `_test\.go`

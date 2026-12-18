@@ -1973,7 +1973,7 @@ baseline's per-project keys (depguard's `rules.baseline` and `rules.reflect.file
 `custom-order`), which a project may change. An entry a project adds to
 `linters.exclusions.rules` that names a linter an auto rule uses and `linters.disable` doesn't
 list, or that names no linter, must hold a literal character in its `path`, `text` or `source`,
-so it cannot waive a linter in every file. The settings blocks of other linters, and of linters
+so it cannot waive a linter in every file, and each of those patterns must compile. The settings blocks of other linters, and of linters
 under `linters.disable`, are the project's. A project may
 also add `linters.exclusions.generated: strict` or `disable`, the `common-false-positives` preset,
 `warn-unused` under either `exclusions` block, `run.tests: true` and `issues.new: false`, since
