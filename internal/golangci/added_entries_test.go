@@ -555,3 +555,48 @@ func TestGolangciAuditRejectsANullLintersList(t *testing.T) {
 	assert.Contains(t, got.stdout, "which names no linter, so it waives every linter")
 	assert.Empty(t, got.stderr)
 }
+
+// TestGolangciAuditReadsALintersStringAsGolangciLintDoes covers an exclusion
+// whose linters key holds one string.
+//
+// Goal: golangci-lint splits the string on commas without trimming spaces,
+// and reads an empty string as an empty list, which applies the entry to
+// every linter. The audit reads it the same way, so it names only the
+// linters the entry waives.
+func TestGolangciAuditReadsALintersStringAsGolangciLintDoes(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		linters string
+		want    string
+	}{
+		{
+			name:    "emptyString",
+			linters: `""`,
+			want: "linters.exclusions.rules holds {linters: \"\", path: .*, text: .+}, which " +
+				"names no linter, so it waives every linter with no path, text or source that " +
+				"holds a literal character — narrow its path, text or source to the files or " +
+				"lines it waives\n",
+		},
+		{
+			name:    "spaceAfterComma",
+			linters: `"forbidigo, wrapcheck"`,
+			want: "linters.exclusions.rules holds {linters: forbidigo, wrapcheck, path: .*, " +
+				"text: .+}, which waives forbidigo with no path, text or source that holds a " +
+				"literal character — narrow its path, text or source to the files or lines it " +
+				"waives, or list forbidigo under linters.disable\n",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := run(t, "golangci", "-C", initThenEdit(t, [2]string{
+				exclusionRules,
+				exclusionRules +
+					"            - path: .*\n" +
+					"              text: .+\n" +
+					"              linters: " + test.linters + "\n",
+			}))
+			assert.Equal(t, command.ExitFindings, got.code)
+			assert.Equal(t, test.want+"tiger: 1 auto rules unenforced\n", got.stdout)
+			assert.Empty(t, got.stderr)
+		})
+	}
+}

@@ -226,6 +226,9 @@ func disabledNames(value any) ([]string, bool) {
 	case nil:
 		return nil, true
 	case string:
+		if value == "" {
+			return nil, true
+		}
 		return strings.Split(value, ","), true
 	case []any:
 		names := []string{}

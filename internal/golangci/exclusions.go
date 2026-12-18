@@ -122,8 +122,8 @@ func blanketExclusions(document map[string]any, disabled []string) []Finding {
 		hasLinters := len(names) > 0
 		named := []string{}
 		for _, name := range names {
-			if slices.Contains(enforced, strings.TrimSpace(name)) {
-				named = append(named, strings.TrimSpace(name))
+			if slices.Contains(enforced, name) {
+				named = append(named, name)
 			}
 		}
 		if hasLinters && len(named) == 0 {
