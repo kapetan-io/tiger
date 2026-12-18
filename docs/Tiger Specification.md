@@ -836,6 +836,23 @@ Enforce. `errcheck` (auto) plus `review` for deferred-close-with-named-return.
 Why. A named result returned implicitly is a value the reader must reconstruct from the whole function.
 Enforce. `nakedret` with `max-func-lines: 0` (auto).
 
+**`TS-E09` An error from this module goes back as it is.**
+Why. Double wrapping produces messages nobody can read. The capture already recorded where the
+error entered the module, so a second wrap adds a prefix per caller and nothing a reader can use.
+Return the error untouched, or add only a field with `errors.With("key", v).Wrap(err)`.
+Enforce. `rewrap` (custom). A finding is a `fmt.Errorf` or capture-package `Errorf` that takes the
+error, or a bare `errors.Wrap(err)`, where every place the error can come from is a call tiger
+resolves to a function of the module or a method of one of its concrete types, or an error made in
+the same function. A wrap that takes several errors needs every one proven, so an
+argument whose type is another interface or a type that implements `error`, or an argument list
+built apart from the call and changed before it, keeps it silent. An error inside a struct, slice
+or map argument, or passed to `errors.With`, is not an error the wrap takes. A module nested below this one is outside it. Anything else is silent: a
+parameter, a struct field, a package variable, a channel receive, a function value held in a field
+or parameter, a method of an interface however it is called, a value of the module's own error
+type, and origins that disagree. `errors.With(...).Wrap(err)` and `errors.WithAttr(...).Wrap(err)`
+add no text and are not findings, and neither is `errors.Join`. It does not report in a `_test.go`
+file or a generated file.
+
 ## Concurrency
 
 This area has no counterpart in the original, because Zig gave TigerBeetle a single-threaded event
@@ -1642,6 +1659,7 @@ that cannot fill the third column does not go in.
 | TS-E06 | Minimize return arity | B3 | Sub |
 | TS-E07 | Close errors on writable resources are checked | B2 | Sub |
 | TS-E08 | No naked returns | B3 | Sub |
+| TS-E09 | An error from this module goes back as it is | B2, B7 | Sub |
 | TS-C01 | Prefer a single owner goroutine over shared memory with... | B8, B4, B3 | Sub |
 | TS-C02 | Every goroutine starts through a group that waits for it | B1, B8 | Sub |
 | TS-C03 | Goroutine leaks fail the test suite | B1 | Sub |
@@ -1862,6 +1880,7 @@ changes what it checks), or **not built**.
 | `adapters` | TS-I06 | Deleted with TS-I06 | deleted |
 | `errignore` | TS-E02 | AST plus `types`, `_ =` on error is a finding, except inside `defer` or `t.Cleanup`; no comment clears it | built |
 | `returnarity` | TS-E06 | `types`, result count and composition | built |
+| `rewrap` | TS-E09 | SSA, a wrap that adds text to an error whose every origin is a direct call into the module or an error made in the same function | built |
 | `paniccheck` | TS-S18 | AST, panic outside the assert package | built |
 | `nogoto` | TS-S09 | AST, `BranchStmt` with Goto or a label | built |
 | `nofloat` | TS-N11 | `types`, float types in the packages a `tiger.yaml` entry lists | not built |
@@ -2043,6 +2062,10 @@ a project; tiger keeps no baseline that would let the project wait (ADR-0022).
 
 **Stage 2, structural rules.** `funlen`, `cyclop`, `nestif`, `gochecknoglobals`, `depguard`. Real
 refactoring, so run advisory and ratchet per package.
+
+**Stage 3, one capture per error.** `TS-E03`, then `TS-E09`. `TS-E09` is blocking from its first
+run, so clear it in one pass after `TS-E03` has each error captured where it enters the module.
+Every finding moves a prefix into the function that made the error, or drops it.
 
 **Chain 1, ownership.** `TS-S11`, `TS-S12`, `TS-C11`, `TS-C13`. Completing this makes "which
 functions could have written this value" a short list a reviewer can name. Highest value, and the

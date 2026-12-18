@@ -57,9 +57,9 @@ func Run(args []string, streams command.Streams) int {
 	if err != nil {
 		return failure(streams, err)
 	}
-	report, err := compareRevisions(*chdir, &rev)
-	if err != nil {
-		return failure(streams, err)
+	report, compared := compareRevisions(*chdir, &rev, streams)
+	if !compared {
+		return command.ExitOperational
 	}
 	if *format == "json" {
 		data, err := report.JSON(&rev)
@@ -75,18 +75,20 @@ func Run(args []string, streams command.Streams) int {
 	return command.ExitClean
 }
 
-func compareRevisions(dir string, rev *revision.Comparison) (Report, error) {
+func compareRevisions(
+	dir string, rev *revision.Comparison, streams command.Streams,
+) (Report, bool) {
 	head, err := readTests(runDir{path: dir, enclosing: true})
 	if err == nil && len(head.modules.Read) == 0 && len(head.modules.Unread) == 0 {
 		err = fmt.Errorf("no go.mod in %s, any directory above it or any directory below it", dir)
 	}
 	if err != nil {
-		return Report{}, fmt.Errorf("cannot read the tests at head (%s): %w",
-			revision.Short(rev.Head), err)
+		readFailure(streams, "head ("+revision.Short(rev.Head)+")", err)
+		return Report{}, false
 	}
-	base, err := readBase(rev)
-	if err != nil {
-		return Report{}, err
+	base, read := readBase(rev, streams)
+	if !read {
+		return Report{}, false
 	}
 	modules := moduleSides{base: base.modules, head: head.modules}
 	report := changedTests(sides{
@@ -94,24 +96,39 @@ func compareRevisions(dir string, rev *revision.Comparison) (Report, error) {
 		head: head.tests.outside(&modules),
 	})
 	report.Unread = modules.unread()
-	return report, nil
+	return report, true
 }
 
-func readBase(rev *revision.Comparison) (read revisionTests, err error) {
+func readBase(rev *revision.Comparison, streams command.Streams) (revisionTests, bool) {
 	extracted, err := rev.Extract()
 	if err != nil {
-		return read, err
+		failure(streams, err)
+		return revisionTests{}, false
 	}
-	defer func() { err = errors.Join(err, extracted.Close()) }()
-	if info, err := os.Stat(extracted.Dir); err != nil || !info.IsDir() {
-		return read, nil
-	}
-	read, err = readTests(runDir{path: extracted.Dir, enclosing: extracted.Present})
+	read, err := readTree(&extracted)
 	if err != nil {
-		return read, fmt.Errorf("cannot read the tests at base (%s): %w",
-			revision.Short(rev.MergeBase), err)
+		readFailure(streams, "base ("+revision.Short(rev.MergeBase)+")",
+			errors.Join(err, extracted.Close()))
+		return revisionTests{}, false
 	}
-	return read, nil
+	if err := extracted.Close(); err != nil {
+		failure(streams, err)
+		return revisionTests{}, false
+	}
+	return read, true
+}
+
+func readTree(extracted *revision.Tree) (revisionTests, error) {
+	if info, err := os.Stat(extracted.Dir); err != nil || !info.IsDir() {
+		return revisionTests{}, nil
+	}
+	return readTests(runDir{path: extracted.Dir, enclosing: extracted.Present})
+}
+
+func readFailure(streams command.Streams, side string, err error) {
+	line := strings.Join(strings.Fields(err.Error()), " ")
+	fmt.Fprintf(streams.Stderr, "tiger changed-tests: cannot read the tests at %s: %s\n", side,
+		line)
 }
 
 func failure(streams command.Streams, err error) int {

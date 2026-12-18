@@ -237,15 +237,15 @@ func (t *ReachFile) parse(text string, chain *toolchain) error {
 		case line == "":
 		case strings.HasPrefix(line, "\t"):
 			if pkg == "" {
-				return fmt.Errorf("line %d: member before any package", i+2)
+				return fmt.Errorf("reach file line %d: member before any package", i+2)
 			}
 			if !memberName(line[1:]) {
-				return fmt.Errorf("line %d: %q is not a member name", i+2, line[1:])
+				return fmt.Errorf("reach file line %d: %q is not a member name", i+2, line[1:])
 			}
 			t.reaches[pkg+"."+line[1:]] = true
 		default:
 			if !importPath(line) {
-				return fmt.Errorf("line %d: %q is not a package path", i+2, line)
+				return fmt.Errorf("reach file line %d: %q is not a package path", i+2, line)
 			}
 			pkg = line
 			t.packages[pkg] = true
@@ -347,7 +347,7 @@ func writeReachFile(w io.Writer, dir string, chain *toolchain) error {
 		for _, fn := range exportedMembers(prog, pkg.Types) {
 			found, err := body.reaches(fn)
 			if err != nil {
-				return fmt.Errorf("%s: %w", fn, err)
+				return err
 			}
 			if found {
 				obj, isFunc := fn.Object().(*types.Func)

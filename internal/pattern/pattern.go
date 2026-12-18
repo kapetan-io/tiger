@@ -83,18 +83,18 @@ func Behind(all []Pattern, code string) []Pattern {
 }
 
 func read(fsys fs.FS, name string) (Pattern, error) {
-	card, err := fs.ReadFile(fsys, path.Join(name, CardFile))
+	raw, err := fs.ReadFile(fsys, path.Join(name, CardFile))
 	if err != nil {
 		return Pattern{}, fmt.Errorf("pattern %s: %w", name, err)
 	}
-	parsed, err := parseCard(string(card))
+	parsed, err := card{pattern: name, text: string(raw)}.parse()
 	if err != nil {
-		return Pattern{}, fmt.Errorf("pattern %s: %s: %w", name, CardFile, err)
+		return Pattern{}, err
 	}
 	parsed.Name = name
 	files, err := goFiles(fsys, name)
 	if err != nil {
-		return Pattern{}, fmt.Errorf("pattern %s: %w", name, err)
+		return Pattern{}, err
 	}
 	if len(files) == 0 {
 		return Pattern{}, fmt.Errorf("pattern %s: no Go files", name)
@@ -120,15 +120,27 @@ func goFiles(fsys fs.FS, name string) ([]File, error) {
 		})
 		return nil
 	})
+	if err != nil {
+		return nil, fmt.Errorf("pattern %s: %w", name, err)
+	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
-	return files, err
+	return files, nil
 }
 
-func parseCard(card string) (Pattern, error) {
+type card struct {
+	pattern string
+	text    string
+}
+
+func (c card) wrong(format string, args ...any) error {
+	return fmt.Errorf("pattern %s: %s: %s", c.pattern, CardFile, fmt.Sprintf(format, args...))
+}
+
+func (c card) parse() (Pattern, error) {
 	sections := map[string][]string{}
 	current := ""
 	summary := []string{}
-	for _, line := range strings.Split(card, "\n") {
+	for _, line := range strings.Split(c.text, "\n") {
 		heading, isHeading := strings.CutPrefix(line, "## ")
 		switch {
 		case isHeading:
@@ -143,11 +155,11 @@ func parseCard(card string) (Pattern, error) {
 	}
 	parsed := Pattern{Summary: strings.TrimSpace(strings.Join(summary, "\n"))}
 	if parsed.Summary == "" {
-		return Pattern{}, fmt.Errorf("no summary paragraph under the title")
+		return Pattern{}, c.wrong("no summary paragraph under the title")
 	}
 	for _, heading := range []string{rulesHeading, gapHeading, bugHeading, checklistHeading} {
 		if strings.TrimSpace(strings.Join(sections[heading], "")) == "" {
-			return Pattern{}, fmt.Errorf("section %q is missing or empty", heading)
+			return Pattern{}, c.wrong("section %q is missing or empty", heading)
 		}
 	}
 	parsed.Gap = strings.TrimSpace(strings.Join(sections[gapHeading], "\n"))
@@ -155,10 +167,10 @@ func parseCard(card string) (Pattern, error) {
 	rulesText := strings.Join(sections[rulesHeading], " ")
 	for _, field := range strings.FieldsFunc(rulesText, isSeparator) {
 		if !ruleCode.MatchString(field) {
-			return Pattern{}, fmt.Errorf("%q in the Rules section is not a rule code", field)
+			return Pattern{}, c.wrong("%q in the Rules section is not a rule code", field)
 		}
 		if slices.Contains(parsed.Rules, field) {
-			return Pattern{}, fmt.Errorf("%q is listed twice in the Rules section", field)
+			return Pattern{}, c.wrong("%q is listed twice in the Rules section", field)
 		}
 		parsed.Rules = append(parsed.Rules, field)
 	}
@@ -173,11 +185,11 @@ func parseCard(card string) (Pattern, error) {
 	}
 	for _, item := range parsed.Checklist {
 		if !strings.HasSuffix(item, "?") {
-			return Pattern{}, fmt.Errorf("checklist item %q is not a question", item)
+			return Pattern{}, c.wrong("checklist item %q is not a question", item)
 		}
 	}
 	if len(parsed.Checklist) == 0 {
-		return Pattern{}, fmt.Errorf("the Checklist section has no \"- \" items")
+		return Pattern{}, c.wrong("the Checklist section has no \"- \" items")
 	}
 	return parsed, nil
 }

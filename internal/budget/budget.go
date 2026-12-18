@@ -224,7 +224,7 @@ func (f *File) Write(dir string) error {
 		return fmt.Errorf("writing %s: %w", FileName, err)
 	}
 	if err := fill(temp, f.Encode()); err != nil {
-		return errors.Join(fmt.Errorf("writing %s: %w", FileName, err), os.Remove(temp.Name()))
+		return errors.Join(err, os.Remove(temp.Name()))
 	}
 	if err := os.Rename(temp.Name(), filepath.Join(dir, FileName)); err != nil {
 		return errors.Join(fmt.Errorf("writing %s: %w", FileName, err), os.Remove(temp.Name()))
@@ -233,11 +233,12 @@ func (f *File) Write(dir string) error {
 }
 
 func fill(temp *os.File, content []byte) error {
-	if _, err := temp.Write(content); err != nil {
-		return errors.Join(err, temp.Close())
+	_, err := temp.Write(content)
+	if err == nil {
+		err = temp.Chmod(0o644)
 	}
-	if err := temp.Chmod(0o644); err != nil {
-		return errors.Join(err, temp.Close())
+	if err = errors.Join(err, temp.Close()); err != nil {
+		return fmt.Errorf("writing %s: %w", FileName, err)
 	}
-	return temp.Close()
+	return nil
 }

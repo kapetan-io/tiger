@@ -77,7 +77,7 @@ func (r Repository) Compare(base string) (Comparison, error) {
 	}
 	status, err := r.git("status", "--porcelain", "--untracked-files=all")
 	if err != nil {
-		return Comparison{}, fmt.Errorf("git status failed: %w", err)
+		return Comparison{}, err
 	}
 	return Comparison{
 		BaseRef:   base,

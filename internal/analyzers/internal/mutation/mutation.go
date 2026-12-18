@@ -11,11 +11,11 @@ import (
 	"go/token"
 	"go/types"
 	"math/big"
-	"strings"
 
 	"golang.org/x/tools/go/analysis"
 
 	"github.com/kapetan-io/tiger/internal/analyzers/internal/intrange"
+	"github.com/kapetan-io/tiger/internal/analyzers/internal/membership"
 )
 
 type Inserts bool
@@ -42,19 +42,12 @@ type Write struct {
 type Scope struct {
 	info   *types.Info
 	root   ast.Node
-	home   *types.Package
-	module string
+	module membership.Module
 	sizes  types.Sizes
 }
 
 func (s Scope) External(pkg *types.Package) bool {
-	if pkg == nil || pkg == s.home {
-		return false
-	}
-	if s.module == "" {
-		return true
-	}
-	return pkg.Path() != s.module && !strings.HasPrefix(pkg.Path(), s.module+"/")
+	return pkg != nil && !s.module.Holds(pkg)
 }
 
 func (s Scope) Writes(node ast.Node, v *types.Var) []Write {
@@ -267,10 +260,7 @@ func (s Scope) ClosureWrites(match func(ast.Expr) bool, declared token.Pos) bool
 }
 
 func Declarations(pass *analysis.Pass) []Scope {
-	module := ""
-	if pass.Module != nil {
-		module = pass.Module.Path
-	}
+	module := membership.Of(pass)
 	sizes := pass.TypesSizes
 	if sizes == nil {
 		sizes = types.SizesFor("gc", "amd64")
@@ -279,7 +269,7 @@ func Declarations(pass *analysis.Pass) []Scope {
 	for _, file := range pass.Files {
 		for _, decl := range file.Decls {
 			scopes = append(scopes, Scope{
-				info: pass.TypesInfo, root: decl, home: pass.Pkg, module: module, sizes: sizes,
+				info: pass.TypesInfo, root: decl, module: module, sizes: sizes,
 			})
 		}
 	}

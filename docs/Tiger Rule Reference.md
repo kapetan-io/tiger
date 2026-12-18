@@ -1017,7 +1017,7 @@ count. Any other return of a call counts as
 success, as it does elsewhere, so a branch that only logs the error and goes on to
 `return save()` needs a `Wait`, and so does one that returns `nil`. Reassigning the bound
 variable before the comparison drops the error, unless the new value uses it, and so does
-a `defer` of the call. A caller whose error result holds the call or its bound variable, as in `return run()` or `return fmt.Errorf("run: %w", run())`, or binds it to
+a `defer` of the call. A caller whose error result holds the call or its bound variable, as in `return run()` or `return errors.With("job", id).Wrap(run())`, or binds it to
 its named error result and returns, hands the error up and counts as waited. A caller that
 drops the error gets no `Wait` from the call. A `TryGo` needs a `Wait` on only some path,
 so the call counts for it whatever the caller does with the error.
@@ -1461,6 +1461,86 @@ func Divide(a, b int) (int, error) {
 }
 ```
 
+<!-- rule: TS-E09 -->
+### TS-E09 — an error from this module goes back as it is
+
+**Severity:** blocking — a finding fails the run.
+
+An error is captured once, where it enters the module, and the capture records that code
+location. A caller that wraps the error again adds a prefix and nothing else, and after
+three callers the message is a chain of prefixes with the cause at the far end. Return the
+error untouched. When the caller knows a value worth logging, add it as a field, which
+changes no text.
+
+Code that fires it:
+
+```go
+func Produce(queue string) error {
+	if _, err := store.Read(queue); err != nil {
+		return errors.Errorf("produce: %w", err)
+	}
+	return nil
+}
+```
+
+```
+produce.go:14:23: TS-E09: this adds text to the error from store.Read, which our own module already captured — tiger expected it returned as it is — return err, or add only a field with errors.With("key", v).Wrap(err)
+```
+
+The compliant rewrite:
+
+```go
+func Produce(queue string) error {
+	if _, err := store.Read(queue); err != nil {
+		return errors.With("queue", queue).Wrap(err)
+	}
+	return nil
+}
+```
+
+**What counts as a second wrap:** `fmt.Errorf` or the capture package's `Errorf` taking the
+error as an argument, with or without `errors.With` in front, and a bare `errors.Wrap(err)`,
+which adds nothing the first capture did not record. `errors.With(...).Wrap(err)`,
+`errors.WithAttr(...).Wrap(err)` and `errors.Join` are not findings.
+
+**What tiger must prove first:** every place the error can come from is a call tiger
+resolves to a function of the same module or a method of one of its concrete types, or an
+error made in the same function with `fmt.Errorf`, the standard `errors.New`, or the
+capture package's `New`, `Error`, `Errorf` or `Wrap`, also after `errors.With`. The finding
+names one of those calls. A wrap that takes several errors is reported only when every one
+is proven. An argument whose type is another interface or a type that implements `error`,
+such as an `any` or a `*os.PathError`, keeps the wrap silent, and so does an argument list
+built apart from the call and changed before it. An error inside a struct, slice or map
+argument, or passed to `errors.With`, is not an error the wrap takes. A module nested below this one counts as outside it.
+Where tiger cannot prove it, it says nothing. That covers an error from a parameter, a
+struct field, a package variable, a channel receive, a function value held in a struct
+field or a parameter, a method of an interface however it is called, a value of the
+module's own error type, and an error that comes from the module on one path and from
+outside it on another. A second wrap in a `_test.go` file or a generated file is not
+reported.
+
+**More second wraps it misses:** an error held in a variable whose address is passed to a
+call, a wrap inside a function literal of an error the enclosing function holds, an error
+from a function literal called where it is written, a local function variable with more
+than one definition, and a new error built from the old one's text, as in
+`fmt.Errorf("checking: %s", err.Error())`. A wrap that takes several arguments is missed
+when any of them could hold an error tiger cannot prove, so
+`fmt.Errorf("checking %v: %w", extra, err)` with `extra` of type `any` is silent even when
+`err` came from the module.
+
+**Where it reports code that may be right:**
+
+- A function of the module that only runs its caller's function and returns that error,
+  such as a retry helper, counts as a call into the module. A wrap of its result is
+  reported even when it is the only capture of an outside error. Capture the error inside
+  the function passed in.
+- A function of the module with no body, bound with `go:linkname` or written in assembly,
+  counts the same way.
+- Format verbs are not read, so `fmt.Errorf("unexpected type %T", err)` is reported
+  though the new error holds none of the old one.
+- For an error made in the same function with `errors.New` or `fmt.Errorf`, the finding
+  still says "which our own module already captured". Read it as "which our own module
+  made".
 
 ## Layout and directives
 
