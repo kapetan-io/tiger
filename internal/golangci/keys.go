@@ -165,17 +165,18 @@ func (a *keyAudit) expand(task keyTask) {
 	wantBranches := wantIsMap || !task.wanted
 	gotBranches := gotIsMap || !task.present
 	if wantBranches && gotBranches {
-		keys := slices.Sorted(maps.Keys(union(wantMap, gotMap)))
-		for _, key := range keys {
+		gotKeys := slices.Sorted(maps.Keys(gotMap))
+		for _, key := range slices.Sorted(maps.Keys(union(wantMap, gotMap))) {
 			want, wanted := wantMap[key]
 			got, held := gotMap[key]
 			lowered := strings.ToLower(key)
 			a.work = append(a.work, keyTask{
 				path: append(slices.Clone(task.path), key),
 				want: want, got: got, wanted: wanted, present: held,
-				twinned: slices.ContainsFunc(keys, func(other string) bool {
-					return other != key && strings.ToLower(other) == lowered
-				}),
+				twinned: task.twinned || held && slices.ContainsFunc(gotKeys,
+					func(other string) bool {
+						return other != key && strings.ToLower(other) == lowered
+					}),
 			})
 		}
 		return
@@ -352,8 +353,9 @@ func entryKeysNotLowercase(document map[string]any, disabled []string) []Finding
 					continue
 				}
 				findings = append(findings, Finding{Message: fmt.Sprintf(
-					"%s entry %d has the key %s, which golangci-lint reads as %s — "+
-						"write it as %s", strings.Join(path, "."), at+1, key, field, field)})
+					"%s entry %d has the key %s, and golangci-lint matches an entry's keys to "+
+						"its fields without regard to case — write it as %s",
+					strings.Join(path, "."), at+1, key, field)})
 			}
 		}
 	}

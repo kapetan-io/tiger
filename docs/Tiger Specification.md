@@ -1982,10 +1982,10 @@ other key that differs, such as `linters.exclusions.paths`, is reported by name.
 under `linters.disable` is left off on purpose, and the audit skips the rules it enforces.
 golangci-lint reads keys without regard to letter case. Outside the settings blocks that are the
 project's, a key spelled in other case than the baseline's, such as `ERRCHECK` beside `errcheck`, is
-a key the baseline doesn't set and each key under it is reported; one that holds nothing is
-reported when it sits beside the key golangci-lint reads it as. A key in an entry of a list an
-enforced rule holds entries in that golangci-lint reads as another key, such as `Pkg` in a
-forbidigo ban, is reported too.
+a key the baseline doesn't set and each key under it is reported; beside the key golangci-lint
+reads it as, it or a key under it that holds nothing is reported too. A key that isn't spelled in
+lowercase in an entry of a list an enforced rule holds entries in, such as `Pkg` in a forbidigo
+ban, is reported as well.
 
 `tiger.yaml` carries the facts a repository tells the analyzers about its world. It is versioned,
 and each entry is a value, a reason a reviewer accepted, and an optional list of packages it applies

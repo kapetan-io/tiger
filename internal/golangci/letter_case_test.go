@@ -96,8 +96,9 @@ func TestGolangciAuditRejectsAnEntryKeySpelledInOtherCase(t *testing.T) {
 				path: "linters.settings.forbidigo.forbid", field: "pattern",
 				match: `^time\.Sleep$`, key: "Pkg", value: "^nothing$",
 			}.edit,
-			want: "linters.settings.forbidigo.forbid entry 3 has the key Pkg, which " +
-				"golangci-lint reads as pkg — write it as pkg\n" +
+			want: "linters.settings.forbidigo.forbid entry 3 has the key Pkg" +
+				", and golangci-lint matches an entry's keys to its fields " +
+				"without regard to case — write it as pkg\n" +
 				"tiger: 1 auto rules unenforced\n",
 		},
 		{
@@ -106,8 +107,9 @@ func TestGolangciAuditRejectsAnEntryKeySpelledInOtherCase(t *testing.T) {
 				path: "linters.settings.revive.rules", field: "name", match: "var-naming",
 				key: "Disabled", value: true,
 			}.edit,
-			want: "linters.settings.revive.rules entry 1 has the key Disabled, which " +
-				"golangci-lint reads as disabled — write it as disabled\n" +
+			want: "linters.settings.revive.rules entry 1 has the key Disabled" +
+				", and golangci-lint matches an entry's keys to its fields " +
+				"without regard to case — write it as disabled\n" +
 				"tiger: 1 auto rules unenforced\n",
 		},
 	} {
@@ -227,8 +229,9 @@ func TestGolangciAuditRejectsAnEntryKeyBesideItsLowercaseSpelling(t *testing.T) 
 			want: "TS-E03: linters.exclusions.rules doesn't exclude wrapcheck for _test\\.go, " +
 				"which tiger's baseline for the rule \"capture where an error enters\" " +
 				"needs — copy it from tiger golangci --print (tests return errors as they are)\n" +
-				"linters.exclusions.rules entry 1 has the key Path, which golangci-lint " +
-				"reads as path — write it as path\n" +
+				"linters.exclusions.rules entry 1 has the key Path" +
+				", and golangci-lint matches an entry's keys to its fields " +
+				"without regard to case — write it as path\n" +
 				"tiger: 2 auto rules unenforced\n",
 		},
 		{
@@ -237,8 +240,9 @@ func TestGolangciAuditRejectsAnEntryKeyBesideItsLowercaseSpelling(t *testing.T) 
 				path: "linters.settings.depguard.rules.reflect.deny", field: "pkg",
 				match: "reflect", key: "Pkg", value: "nothing",
 			}.edit,
-			want: "linters.settings.depguard.rules.reflect.deny entry 1 has the key Pkg, " +
-				"which golangci-lint reads as pkg — write it as pkg\n" +
+			want: "linters.settings.depguard.rules.reflect.deny entry 1 has the key Pkg" +
+				", and golangci-lint matches an entry's keys to its fields " +
+				"without regard to case — write it as pkg\n" +
 				"tiger: 1 auto rules unenforced\n",
 		},
 	} {
@@ -348,8 +352,9 @@ func TestGolangciAuditRejectsAnEntryKeyThatFoldsToLowercase(t *testing.T) {
 		key: "diſabled", value: true,
 	}.edit))
 	assert.Equal(t, command.ExitFindings, got.code)
-	assert.Equal(t, "linters.settings.revive.rules entry 1 has the key diſabled, which "+
-		"golangci-lint reads as disabled — write it as disabled\n"+
+	assert.Equal(t, "linters.settings.revive.rules entry 1 has the key diſabled"+
+		", and golangci-lint matches an entry's keys to its fields "+
+		"without regard to case — write it as disabled\n"+
 		"tiger: 1 auto rules unenforced\n", got.stdout)
 	assert.Empty(t, got.stderr)
 }
@@ -410,6 +415,66 @@ func TestGolangciAuditPassesAnEntryKeyGolangciLintDoesNotMatch(t *testing.T) {
 		path: "linters.settings.revive.rules", field: "name", match: "var-naming",
 		key: "dİsabled", value: true,
 	}.edit))
+	assert.Equal(t, command.ExitClean, got.code)
+	assert.Empty(t, got.stdout)
+	assert.Empty(t, got.stderr)
+}
+
+// TestGolangciAuditRejectsAKeyBesideItsTwinThatHoldsOnlyNull covers a key
+// spelled in other case whose own keys hold nothing.
+//
+// Goal: golangci-lint reads ERRCHECK: {check-blank: null} beside errcheck as
+// errcheck and may drop check-blank, and Linters: {enable: null} may replace
+// the whole linters block. So tiger golangci exits 1 and names the key that
+// holds nothing.
+func TestGolangciAuditRejectsAKeyBesideItsTwinThatHoldsOnlyNull(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		edit keyEdit
+		want string
+	}{
+		{
+			name: "nullLeafInBlock",
+			edit: set("linters.settings.ERRCHECK", map[string]any{"check-blank": nil}),
+			want: "linters.settings.ERRCHECK.check-blank is set, but tiger's baseline doesn't " +
+				"set it — remove linters.settings.ERRCHECK.check-blank\n",
+		},
+		{
+			name: "emptyBlockInBlock",
+			edit: set("linters.settings.ERRCHECK", map[string]any{"anything": map[string]any{}}),
+			want: "linters.settings.ERRCHECK.anything is set, but tiger's baseline doesn't " +
+				"set it — remove linters.settings.ERRCHECK.anything\n",
+		},
+		{
+			name: "nullEnableInLinters",
+			edit: set("Linters", map[string]any{"enable": nil}),
+			want: "Linters.enable is set, but tiger's baseline doesn't set it — " +
+				"remove Linters.enable\n",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := run(t, "golangci", "-C", initThenChange(t, test.edit))
+			assert.Equal(t, command.ExitFindings, got.code)
+			assert.Equal(t, test.want+"tiger: 1 auto rules unenforced\n", got.stdout)
+			assert.Empty(t, got.stderr)
+		})
+	}
+}
+
+// TestGolangciAuditPassesAnEmptyKeyBesideABaselineKeyTheConfigLeavesOut
+// covers a key whose twin is only in tiger's baseline.
+//
+// Goal: with gocritic's enable-all in place of enabled-checks, golangci-lint
+// reads Enabled-Checks: null as an empty enabled-checks and replaces nothing,
+// so tiger golangci exits 0.
+func TestGolangciAuditPassesAnEmptyKeyBesideABaselineKeyTheConfigLeavesOut(t *testing.T) {
+	got := run(t, "golangci", "-C", initThenChange(t,
+		set("linters.settings.gocritic.enable-all", true),
+		func(t *testing.T, config map[string]any) {
+			at := block(t, config, "linters.settings.gocritic.enabled-checks")
+			delete(at.parent, at.key)
+		},
+		set("linters.settings.gocritic.Enabled-Checks", nil)))
 	assert.Equal(t, command.ExitClean, got.code)
 	assert.Empty(t, got.stdout)
 	assert.Empty(t, got.stderr)
