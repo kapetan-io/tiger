@@ -187,11 +187,11 @@ func analyzerOrder(closure []*analysis.Analyzer) []*analysis.Analyzer {
 	return ordered
 }
 
-func packageOrder(loaded []*packages.Package, graph map[string][]string) []*packages.Package {
+func packageOrder(analyzed []*packages.Package, graph map[string][]string) []*packages.Package {
 	byID := map[string]*packages.Package{}
-	ids := make([]string, 0, len(loaded))
+	ids := make([]string, 0, len(analyzed))
 	variantOf := map[string]string{}
-	for _, pkg := range loaded {
+	for _, pkg := range analyzed {
 		byID[pkg.ID] = pkg
 		ids = append(ids, pkg.ID)
 		if plain, _, found := strings.Cut(pkg.ID, " ["); found {

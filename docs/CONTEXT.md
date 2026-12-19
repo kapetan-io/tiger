@@ -148,7 +148,7 @@ pinned where it cannot.
 **Fact**:
 The `go/analysis` mechanism carrying one package's computed results to the packages that import
 it, directly or through packages in other modules; how transitivity crosses package boundaries
-among a main module's packages. In-memory per run, never serialized.
+among the main modules' packages. In-memory per run, never serialized.
 
 **Registry**:
 The closed set of every rule — custom rules bound to their analyzer and severity,
