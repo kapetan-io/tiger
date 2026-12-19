@@ -46,6 +46,7 @@ type keyTask struct {
 	got     any
 	wanted  bool
 	present bool
+	twinned bool
 }
 
 type keyAudit struct {
@@ -111,9 +112,7 @@ func enforcedBlocks(disabled []string) []string {
 }
 
 func (a *keyAudit) judgesBlock(joined string) bool {
-	return slices.ContainsFunc(a.enforcedBlocks, func(block string) bool {
-		return strings.EqualFold(block, joined)
-	})
+	return slices.Contains(a.enforcedBlocks, strings.ToLower(joined))
 }
 
 func holdsNoKeys(value any) bool {
@@ -145,7 +144,7 @@ func (a *keyAudit) expand(task keyTask) {
 	if isSettingsBlock(task.path) && !a.judgesBlock(joined) {
 		return
 	}
-	if !task.wanted && task.present && holdsNoKeys(task.got) {
+	if !task.wanted && task.present && task.twinned && holdsNoKeys(task.got) {
 		a.compareLeaf(task, joined)
 		return
 	}
@@ -166,12 +165,17 @@ func (a *keyAudit) expand(task keyTask) {
 	wantBranches := wantIsMap || !task.wanted
 	gotBranches := gotIsMap || !task.present
 	if wantBranches && gotBranches {
-		for _, key := range slices.Sorted(maps.Keys(union(wantMap, gotMap))) {
+		keys := slices.Sorted(maps.Keys(union(wantMap, gotMap)))
+		for _, key := range keys {
 			want, wanted := wantMap[key]
 			got, held := gotMap[key]
+			lowered := strings.ToLower(key)
 			a.work = append(a.work, keyTask{
 				path: append(slices.Clone(task.path), key),
 				want: want, got: got, wanted: wanted, present: held,
+				twinned: slices.ContainsFunc(keys, func(other string) bool {
+					return other != key && strings.ToLower(other) == lowered
+				}),
 			})
 		}
 		return
@@ -365,6 +369,6 @@ func fieldName(key string) string {
 			}
 			folded = unicode.SimpleFold(folded)
 		}
-		return unicode.ToLower(letter)
+		return letter
 	}, key)
 }

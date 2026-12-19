@@ -353,3 +353,64 @@ func TestGolangciAuditRejectsAnEntryKeyThatFoldsToLowercase(t *testing.T) {
 		"tiger: 1 auto rules unenforced\n", got.stdout)
 	assert.Empty(t, got.stderr)
 }
+
+// TestGolangciAuditPassesAnEmptyKeyGolangciLintReadsAlone covers a key that
+// holds nothing and shares its spelling with no other key.
+//
+// Goal: a key the baseline doesn't set that holds null or an empty block,
+// such as linters.disable with every name commented out, replaces nothing,
+// so tiger golangci exits 0 as it does without it.
+func TestGolangciAuditPassesAnEmptyKeyGolangciLintReadsAlone(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		edit keyEdit
+	}{
+		{name: "nullDisable", edit: set("linters.disable", nil)},
+		{name: "emptyRun", edit: set("run", map[string]any{})},
+		{name: "nullRun", edit: set("run", nil)},
+		{name: "nullIssuesNew", edit: set("issues.new", nil)},
+		{name: "emptyFormatterExclusions", edit: set("formatters.exclusions", map[string]any{})},
+		{name: "emptyDepguardRule", edit: set("linters.settings.depguard.rules.other",
+			map[string]any{})},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := run(t, "golangci", "-C", initThenChange(t, test.edit))
+			assert.Equal(t, command.ExitClean, got.code)
+			assert.Empty(t, got.stdout)
+			assert.Empty(t, got.stderr)
+		})
+	}
+}
+
+// TestGolangciAuditRejectsABlockGolangciLintLowercasesToAnEnforcedOne covers
+// a block name with a letter whose lowercase is ASCII but that case folding
+// keeps apart from it.
+//
+// Goal: golangci-lint lowercases forbİdigo, with a dotted capital I, to
+// forbidigo, so the block may replace the baseline's. So tiger golangci
+// exits 1 and names its keys.
+func TestGolangciAuditRejectsABlockGolangciLintLowercasesToAnEnforcedOne(t *testing.T) {
+	got := run(t, "golangci", "-C", initThenChange(t,
+		set("linters.settings.forbİdigo", map[string]any{"analyze-types": true})))
+	assert.Equal(t, command.ExitFindings, got.code)
+	assert.Equal(t, "linters.settings.forbİdigo.analyze-types is set, but tiger's baseline "+
+		"doesn't set it — remove linters.settings.forbİdigo.analyze-types\n"+
+		"tiger: 1 auto rules unenforced\n", got.stdout)
+	assert.Empty(t, got.stderr)
+}
+
+// TestGolangciAuditPassesAnEntryKeyGolangciLintDoesNotMatch covers an entry
+// key with a letter whose lowercase is ASCII but that case folding keeps
+// apart from it.
+//
+// Goal: golangci-lint matches dİsabled, with a dotted capital I, to no field
+// and leaves the revive rule on, so tiger golangci exits 0.
+func TestGolangciAuditPassesAnEntryKeyGolangciLintDoesNotMatch(t *testing.T) {
+	got := run(t, "golangci", "-C", initThenChange(t, entryKeySet{
+		path: "linters.settings.revive.rules", field: "name", match: "var-naming",
+		key: "dİsabled", value: true,
+	}.edit))
+	assert.Equal(t, command.ExitClean, got.code)
+	assert.Empty(t, got.stdout)
+	assert.Empty(t, got.stderr)
+}
