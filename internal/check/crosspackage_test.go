@@ -297,8 +297,8 @@ func looseThroughModuleFinding(pkg string) string {
 // Goal: aaa and zzz have the same body, and sort raw2's values through via,
 // whose names for them come from via/hop. Both accept via.K.Compare and flag
 // via.L.Compare, alone and together. Tiger runs packages with no import
-// between them in import-path order, so if it ignored the import path through
-// via, aaa would run before raw2 and zzz after it.
+// between them in import-path order, so if it ignored the imports that pass
+// through via, aaa would run before raw2 and zzz after it.
 func TestCheckDependencyFactsReachThroughOtherModule(t *testing.T) {
 	const fixture = "testdata/fixtures/othermodule"
 	for _, pkg := range []string{"aaa", "zzz"} {
