@@ -236,6 +236,28 @@ func TestCheckDependencyFactsReachExternalTestThroughHelper(t *testing.T) {
 	assert.Equal(t, alone, whole)
 }
 
+// spanInternalTestFinding is the span package's one finding, which every run
+// naming span reports: its internal test file declares package span.
+const spanInternalTestFinding = "span/internal_test.go:1:9: TS-T12: this test file declares " +
+	"package span, which gives it every unexported name — declare package span_test and " +
+	"test through the exported API\n"
+
+// TestCheckDependencyFactsReachExternalTestThroughLoadedHelper covers a
+// helper tiger loads only for its facts, which reads a fact from the package
+// under test.
+//
+// Goal: span has an internal test file, so go list rebuilds bound for span's
+// tests and lists it only as "bound [span.test]", while tiger loads bound
+// itself. The loaded bound still runs after span records that Point.Compare
+// compares every field, so span's external test may sort by
+// bound.Range.Compare, even though "bound" sorts before "span".
+func TestCheckDependencyFactsReachExternalTestThroughLoadedHelper(t *testing.T) {
+	got := run(t, "check", "-C", "testdata/fixtures/depfacts", "./span")
+	assert.Equal(t, command.ExitFindings, got.code)
+	assert.Empty(t, got.stderr)
+	assert.Equal(t, spanInternalTestFinding+"tiger: 1 blocking\n", got.stdout)
+}
+
 // spinLimitFinding is tuner's TS-S02 finding: tuning.Spins reaches the loop
 // limit of spin.Spin with no upper bound.
 const spinLimitFinding = "tuner/tuner.go:9:25: TS-S02: this value reaches a loop limit with " +
@@ -256,4 +278,67 @@ func TestCheckDependencyLoopLimitReachesPackageAlone(t *testing.T) {
 
 	whole := run(t, "check", "-C", "testdata/fixtures/depfacts", "./tuner", "./spin")
 	assert.Equal(t, alone, whole)
+}
+
+// looseThroughModuleFinding is the othermodule fixture's TS-T02 finding in a
+// package that sorts by via.L.Compare, which reaches raw2.Loose.Compare and
+// skips a field.
+func looseThroughModuleFinding(pkg string) string {
+	return pkg + "/" + pkg + ".go:14:65: TS-T02: this iterator yields map entries in a " +
+		"different order every run — pass it straight to slices.Sorted, or to " +
+		"slices.SortedFunc with a comparator that compares every field with cmp.Compare — " +
+		"see `tiger pattern sorted-map-output`\n"
+}
+
+// TestCheckDependencyFactsReachThroughOtherModule covers a comparator a
+// package reaches only through a chain of two packages in another module,
+// neither of which tiger analyzes.
+//
+// Goal: aaa and zzz have the same body, and sort raw2's values through via,
+// whose names for them come from via/hop. Both accept via.K.Compare and flag
+// via.L.Compare, alone and together. Tiger runs packages with no import
+// between them in import-path order, so if it ignored the imports that pass
+// through via, aaa would run before raw2 and zzz after it.
+func TestCheckDependencyFactsReachThroughOtherModule(t *testing.T) {
+	const fixture = "testdata/fixtures/othermodule"
+	for _, pkg := range []string{"aaa", "zzz"} {
+		got := run(t, "check", "-C", fixture, "./"+pkg)
+		assert.Equal(t, command.ExitFindings, got.code)
+		assert.Empty(t, got.stderr)
+		assert.Equal(t, looseThroughModuleFinding(pkg)+"tiger: 1 blocking\n", got.stdout)
+	}
+
+	both := run(t, "check", "-C", fixture, "./aaa", "./zzz")
+	assert.Equal(t, command.ExitFindings, both.code)
+	assert.Empty(t, both.stderr)
+	assert.Equal(t, looseThroughModuleFinding("aaa")+looseThroughModuleFinding("zzz")+
+		"tiger: 2 blocking\n", both.stdout)
+}
+
+// looseThroughHopFinding is ext's external test sorting by hop.L.Compare,
+// which reaches raw2.Loose.Compare and skips a field.
+const looseThroughHopFinding = "ext/ext_test.go:13:24: TS-T02: this iterator yields map " +
+	"entries in a different order every run — pass it straight to slices.Sorted, or to " +
+	"slices.SortedFunc with a comparator that compares every field with cmp.Compare — " +
+	"see `tiger pattern sorted-map-output`\n"
+
+// TestCheckDependencyFactsReachExternalTestThroughOtherModule covers an
+// external test package that reaches a comparator only through a package in
+// another module.
+//
+// Goal: ext holds only ext_test, which sorts raw2's values through hop's
+// names for them. It accepts hop.K.Compare and flags hop.L.Compare, alone and
+// in the whole run, even though "ext_test" sorts before "raw2".
+func TestCheckDependencyFactsReachExternalTestThroughOtherModule(t *testing.T) {
+	const fixture = "testdata/fixtures/othermodule"
+	alone := run(t, "check", "-C", fixture, "./ext")
+	assert.Equal(t, command.ExitFindings, alone.code)
+	assert.Empty(t, alone.stderr)
+	assert.Equal(t, looseThroughHopFinding+"tiger: 1 blocking\n", alone.stdout)
+
+	whole := run(t, "check", "-C", fixture, "./...")
+	assert.Equal(t, command.ExitFindings, whole.code)
+	assert.Empty(t, whole.stderr)
+	assert.Equal(t, looseThroughModuleFinding("aaa")+looseThroughHopFinding+
+		looseThroughModuleFinding("zzz")+"tiger: 3 blocking\n", whole.stdout)
 }
