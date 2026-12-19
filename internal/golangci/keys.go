@@ -5,6 +5,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/kapetan-io/tiger/assert"
 	"github.com/kapetan-io/tiger/internal/rules/auto"
@@ -44,6 +46,7 @@ type keyTask struct {
 	got     any
 	wanted  bool
 	present bool
+	twinned bool
 }
 
 type keyAudit struct {
@@ -108,6 +111,86 @@ func enforcedBlocks(disabled []string) []string {
 	return blocks
 }
 
+func (a *keyAudit) judgesBlock(joined string) bool {
+	return slices.Contains(a.enforcedBlocks, strings.ToLower(joined))
+}
+
+func (a *keyAudit) leftToRepo(path []string) bool {
+	joined := strings.Join(path, ".")
+	if slices.Contains(changeableKeys, joined) || slices.Contains(a.otherForms, joined) {
+		return true
+	}
+	return isSettingsBlock(path) && !a.judgesBlock(joined)
+}
+
+func (a *keyAudit) twinsLeftToRepo(path []string, block map[string]any) {
+	for _, names := range twinGroups(block) {
+		walked := slices.ContainsFunc(names, func(name string) bool {
+			return !a.leftToRepo(append(slices.Clone(path), name))
+		})
+		if !walked {
+			a.reportTwins(path, names)
+		}
+	}
+}
+
+type nestedBlock struct {
+	path  []string
+	block map[string]any
+}
+
+func (a *keyAudit) twinsUnder(path []string, value any) {
+	block, isBlock := value.(map[string]any)
+	if !isBlock {
+		return
+	}
+	work := []nestedBlock{{path: path, block: block}}
+	i := 0
+	for ; i < len(work) && i < worklist.NodesMax; i++ {
+		for _, names := range twinGroups(work[i].block) {
+			a.reportTwins(work[i].path, names)
+		}
+		for _, key := range slices.Sorted(maps.Keys(work[i].block)) {
+			if child, isChild := work[i].block[key].(map[string]any); isChild {
+				work = append(work, nestedBlock{
+					path: append(slices.Clone(work[i].path), key), block: child,
+				})
+			}
+		}
+	}
+	assert.Ok(i == len(work), "twinsUnder: worklist reached worklist.NodesMax")
+}
+
+type twinNames []string
+
+func twinGroups(block map[string]any) []twinNames {
+	groups := map[string][]string{}
+	for _, key := range slices.Sorted(maps.Keys(block)) {
+		lowered := strings.ToLower(key)
+		groups[lowered] = append(groups[lowered], key)
+	}
+	twins := []twinNames{}
+	for _, lowered := range slices.Sorted(maps.Keys(groups)) {
+		if len(groups[lowered]) > 1 {
+			twins = append(twins, groups[lowered])
+		}
+	}
+	return twins
+}
+
+func (a *keyAudit) reportTwins(path []string, names twinNames) {
+	a.report(fmt.Sprintf("%s holds %s, which golangci-lint reads as one key and may take "+
+		"either — keep one", strings.Join(path, "."), strings.Join(names, " and ")))
+}
+
+func holdsNoKeys(value any) bool {
+	if value == nil {
+		return true
+	}
+	block, isBlock := value.(map[string]any)
+	return isBlock && len(block) == 0
+}
+
 func isSettingsBlock(path []string) bool {
 	return len(path) == 3 && inSettingsSection(path)
 }
@@ -123,10 +206,12 @@ func inSettingsSection(path []string) bool {
 
 func (a *keyAudit) expand(task keyTask) {
 	joined := strings.Join(task.path, ".")
-	if slices.Contains(changeableKeys, joined) || slices.Contains(a.otherForms, joined) {
+	if a.leftToRepo(task.path) {
+		a.twinsUnder(task.path, task.got)
 		return
 	}
-	if isSettingsBlock(task.path) && !slices.Contains(a.enforcedBlocks, joined) {
+	if !task.wanted && task.present && task.twinned && holdsNoKeys(task.got) {
+		a.compareLeaf(task, joined)
 		return
 	}
 	task.present = task.present && task.got != nil
@@ -146,12 +231,19 @@ func (a *keyAudit) expand(task keyTask) {
 	wantBranches := wantIsMap || !task.wanted
 	gotBranches := gotIsMap || !task.present
 	if wantBranches && gotBranches {
+		gotKeys := slices.Sorted(maps.Keys(gotMap))
+		a.twinsLeftToRepo(task.path, gotMap)
 		for _, key := range slices.Sorted(maps.Keys(union(wantMap, gotMap))) {
 			want, wanted := wantMap[key]
 			got, held := gotMap[key]
+			lowered := strings.ToLower(key)
 			a.work = append(a.work, keyTask{
 				path: append(slices.Clone(task.path), key),
 				want: want, got: got, wanted: wanted, present: held,
+				twinned: task.twinned || held && slices.ContainsFunc(gotKeys,
+					func(other string) bool {
+						return other != key && strings.ToLower(other) == lowered
+					}),
 			})
 		}
 		return
@@ -295,4 +387,57 @@ func union(documents ...map[string]any) map[string]any {
 		maps.Copy(keys, document)
 	}
 	return keys
+}
+
+func entryKeysNotLowercase(document map[string]any, disabled []string) []Finding {
+	paths := [][]string{}
+	for _, rule := range enforcedRules(disabled) {
+		for i := range rule.Settings {
+			setting := &rule.Settings[i]
+			wanted, isList := setting.Want.([]any)
+			if !isList || !containment(wanted) || slices.ContainsFunc(paths,
+				func(path []string) bool { return slices.Equal(path, setting.Path) }) {
+				continue
+			}
+			paths = append(paths, setting.Path)
+		}
+	}
+	findings := []Finding{}
+	for _, path := range paths {
+		got, _ := lookup(document, path)
+		entries, isList := got.([]any)
+		if !isList {
+			continue
+		}
+		for at, element := range entries {
+			entry, isEntry := element.(map[string]any)
+			if !isEntry {
+				continue
+			}
+			for _, key := range slices.Sorted(maps.Keys(entry)) {
+				field := fieldName(key)
+				if key == field {
+					continue
+				}
+				findings = append(findings, Finding{Message: fmt.Sprintf(
+					"%s entry %d has the key %s, and golangci-lint matches an entry's keys to "+
+						"its fields without regard to case — write it as %s",
+					strings.Join(path, "."), at+1, key, field)})
+			}
+		}
+	}
+	return findings
+}
+
+func fieldName(key string) string {
+	return strings.Map(func(letter rune) rune {
+		folded := unicode.SimpleFold(letter)
+		for range utf8.UTFMax * 2 {
+			if folded < utf8.RuneSelf {
+				return unicode.ToLower(folded)
+			}
+			folded = unicode.SimpleFold(folded)
+		}
+		return letter
+	}, key)
 }
