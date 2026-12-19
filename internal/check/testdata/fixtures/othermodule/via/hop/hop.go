@@ -1,5 +1,5 @@
-// Package hop lives in a module tiger never loads and renames raw2's
-// comparable types.
+// Package hop lives in a module tiger lists but never analyzes, and aliases
+// raw2's types.
 package hop
 
 import "fixture.example/m/raw2"

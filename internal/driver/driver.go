@@ -74,11 +74,9 @@ func Run(
 	for _, pkg := range loaded {
 		named[pkg.PkgPath] = true
 	}
-	listed, err := packages.Load(
-		&packages.Config{Mode: listMode, Dir: root, Tests: true}, patterns...,
-	)
+	listed, err := listDependencies(root, patterns)
 	if err != nil {
-		return Report{}, fmt.Errorf("listing dependencies: %w", err)
+		return Report{}, err
 	}
 	deps, err := loadModuleDependencies(root, listed, named)
 	if err != nil {
@@ -90,8 +88,8 @@ func Run(
 	findings := []Finding{}
 	checked := []*packages.Package{}
 	visited := []string{}
-	all := append(loaded, deps...)
-	for _, pkg := range packageOrder(all, importGraph(append(listed, all...))) {
+	analyzed := slices.Concat(loaded, deps)
+	for _, pkg := range packageOrder(analyzed, importGraph(slices.Concat(listed, analyzed))) {
 		if !named[pkg.PkgPath] {
 			if _, err := analyze(pkg, factPasses, store); err != nil {
 				return Report{}, err
@@ -202,7 +200,7 @@ func packageOrder(loaded []*packages.Package, graph map[string][]string) []*pack
 	}
 	deps := map[string][]string{}
 	for _, id := range ids {
-		deps[id] = loadedDeps(id, graph, byID, variantOf)
+		deps[id] = nearestLoadedImports(id, graph, byID, variantOf)
 	}
 	ordered := make([]*packages.Package, 0, len(ids))
 	for _, id := range topological(ids, func(id string) []string { return deps[id] }) {
@@ -214,6 +212,9 @@ func packageOrder(loaded []*packages.Package, graph map[string][]string) []*pack
 func importGraph(roots []*packages.Package) map[string][]string {
 	graph := map[string][]string{}
 	packages.Visit(roots, nil, func(pkg *packages.Package) {
+		if _, added := graph[pkg.ID]; added {
+			return
+		}
 		for _, path := range slices.Sorted(maps.Keys(pkg.Imports)) {
 			graph[pkg.ID] = append(graph[pkg.ID], pkg.Imports[path].ID)
 		}
@@ -221,7 +222,7 @@ func importGraph(roots []*packages.Package) map[string][]string {
 	return graph
 }
 
-func loadedDeps(
+func nearestLoadedImports(
 	id string,
 	graph map[string][]string,
 	byID map[string]*packages.Package,
@@ -243,7 +244,7 @@ func loadedDeps(
 		}
 		work = append(work, graph[next]...)
 	}
-	assert.Ok(i == len(work), "loadedDeps: worklist reached worklist.NodesMax")
+	assert.Ok(i == len(work), "nearestLoadedImports: worklist reached worklist.NodesMax")
 	return slices.Sorted(maps.Keys(found))
 }
 
@@ -328,6 +329,16 @@ func loadFailures(loaded []*packages.Package) error {
 
 const listMode = packages.NeedName | packages.NeedImports | packages.NeedDeps |
 	packages.NeedModule
+
+func listDependencies(root string, patterns []string) ([]*packages.Package, error) {
+	listed, err := packages.Load(
+		&packages.Config{Mode: listMode, Dir: root, Tests: true}, patterns...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("listing dependencies: %w", err)
+	}
+	return listed, nil
+}
 
 func loadModuleDependencies(
 	root string, listed []*packages.Package, named map[string]bool,

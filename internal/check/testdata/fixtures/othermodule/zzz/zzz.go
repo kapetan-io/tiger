@@ -1,4 +1,5 @@
-// Package zzz sorts raw2's values through via's names for them.
+// Package zzz's import path sorts after raw2's, and it sorts raw2's values
+// through via's aliases for them.
 package zzz
 
 import (

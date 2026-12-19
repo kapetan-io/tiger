@@ -1,4 +1,5 @@
-// Package aaa sorts raw2's values through via's names for them.
+// Package aaa's import path sorts before raw2's, and it sorts raw2's values
+// through via's aliases for them.
 package aaa
 
 import (

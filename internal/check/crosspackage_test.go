@@ -236,6 +236,28 @@ func TestCheckDependencyFactsReachExternalTestThroughHelper(t *testing.T) {
 	assert.Equal(t, alone, whole)
 }
 
+// spanInternalTestFinding is the span package's one finding, which every run
+// naming span reports: its internal test file declares package span.
+const spanInternalTestFinding = "span/internal_test.go:1:9: TS-T12: this test file declares " +
+	"package span, which gives it every unexported name — declare package span_test and " +
+	"test through the exported API\n"
+
+// TestCheckDependencyFactsReachExternalTestThroughLoadedHelper covers a
+// helper tiger loads only for its facts, which reads a fact from the package
+// under test.
+//
+// Goal: span has an internal test file, so go list rebuilds bound for span's
+// tests and lists it only as "bound [span.test]", while tiger loads bound
+// itself. The loaded bound still runs after span records that Point.Compare
+// compares every field, so span's external test may sort by
+// bound.Range.Compare, even though "bound" sorts before "span".
+func TestCheckDependencyFactsReachExternalTestThroughLoadedHelper(t *testing.T) {
+	got := run(t, "check", "-C", "testdata/fixtures/depfacts", "./span")
+	assert.Equal(t, command.ExitFindings, got.code)
+	assert.Empty(t, got.stderr)
+	assert.Equal(t, spanInternalTestFinding+"tiger: 1 blocking\n", got.stdout)
+}
+
 // spinLimitFinding is tuner's TS-S02 finding: tuning.Spins reaches the loop
 // limit of spin.Spin with no upper bound.
 const spinLimitFinding = "tuner/tuner.go:9:25: TS-S02: this value reaches a loop limit with " +
@@ -262,7 +284,7 @@ func TestCheckDependencyLoopLimitReachesPackageAlone(t *testing.T) {
 // package that sorts by via.L.Compare, which reaches raw2.Loose.Compare and
 // skips a field.
 func looseThroughModuleFinding(pkg string) string {
-	return pkg + "/" + pkg + ".go:13:65: TS-T02: this iterator yields map entries in a " +
+	return pkg + "/" + pkg + ".go:14:65: TS-T02: this iterator yields map entries in a " +
 		"different order every run — pass it straight to slices.Sorted, or to " +
 		"slices.SortedFunc with a comparator that compares every field with cmp.Compare — " +
 		"see `tiger pattern sorted-map-output`\n"
@@ -274,8 +296,9 @@ func looseThroughModuleFinding(pkg string) string {
 //
 // Goal: aaa and zzz have the same body, and sort raw2's values through via,
 // whose names for them come from via/hop. Both accept via.K.Compare and flag
-// via.L.Compare, alone and together, so the verdict does not depend on
-// whether the package's import path sorts before or after raw2's.
+// via.L.Compare, alone and together. Tiger runs packages with no import
+// between them in import-path order, so without the path through via aaa
+// would run before raw2 and zzz after it.
 func TestCheckDependencyFactsReachThroughOtherModule(t *testing.T) {
 	const fixture = "testdata/fixtures/othermodule"
 	for _, pkg := range []string{"aaa", "zzz"} {
