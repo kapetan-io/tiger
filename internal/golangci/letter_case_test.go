@@ -189,7 +189,8 @@ func TestGolangciAuditRejectsAnEntryKeySpelledInOtherCase(t *testing.T) {
 				path: "linters.settings.forbidigo.forbid", field: "pattern",
 				match: `^time\.Sleep$`, key: "Pkg", value: "^nothing$",
 			}.edit,
-			want: "linters.settings.forbidigo.forbid entry 3 has the key Pkg" + matches + "pkg\n",
+			want: "linters.settings.forbidigo.forbid entry 3 has the key Pkg" + matches + "pkg\n" +
+				"tiger: 1 auto rules unenforced\n",
 		},
 		{
 			name: "reviveRuleDisabled",
@@ -198,7 +199,8 @@ func TestGolangciAuditRejectsAnEntryKeySpelledInOtherCase(t *testing.T) {
 				key: "Disabled", value: true,
 			}.edit,
 			want: "linters.settings.revive.rules entry 1 has the key Disabled" + matches +
-				"disabled\n",
+				"disabled\n" +
+				"tiger: 1 auto rules unenforced\n",
 		},
 		{
 			name: "reviveRuleDisabledWithALongS",
@@ -207,13 +209,26 @@ func TestGolangciAuditRejectsAnEntryKeySpelledInOtherCase(t *testing.T) {
 				key: "diſabled", value: true,
 			}.edit,
 			want: "linters.settings.revive.rules entry 1 has the key diſabled" + matches +
-				"disabled\n",
+				"disabled\n" +
+				"tiger: 1 auto rules unenforced\n",
+		},
+		{
+			name: "exclusionPathBesidePath",
+			edit: entryKeySet{
+				path: "linters.exclusions.rules", field: "path", match: `_test\.go`,
+				key: "Path", value: ".*",
+			}.edit,
+			want: "TS-E03: linters.exclusions.rules doesn't exclude wrapcheck for _test\\.go, " +
+				"which tiger's baseline for the rule \"capture where an error enters\" " +
+				"needs — copy it from tiger golangci --print (tests return errors as they are)\n" +
+				"linters.exclusions.rules entry 1 has the key Path" + matches + "path\n" +
+				"tiger: 2 auto rules unenforced\n",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got := run(t, "golangci", "-C", initThenChange(t, test.edit))
 			assert.Equal(t, command.ExitFindings, got.code)
-			assert.Equal(t, test.want+"tiger: 1 auto rules unenforced\n", got.stdout)
+			assert.Equal(t, test.want, got.stdout)
 			assert.Empty(t, got.stderr)
 		})
 	}
