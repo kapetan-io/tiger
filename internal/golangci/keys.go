@@ -5,6 +5,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/kapetan-io/tiger/assert"
 	"github.com/kapetan-io/tiger/internal/rules/auto"
@@ -108,10 +110,18 @@ func enforcedBlocks(disabled []string) []string {
 	return blocks
 }
 
-func (a *keyAudit) judgedBlock(joined string) bool {
+func (a *keyAudit) judgesBlock(joined string) bool {
 	return slices.ContainsFunc(a.enforcedBlocks, func(block string) bool {
 		return strings.EqualFold(block, joined)
 	})
+}
+
+func holdsNoKeys(value any) bool {
+	if value == nil {
+		return true
+	}
+	block, isBlock := value.(map[string]any)
+	return isBlock && len(block) == 0
 }
 
 func isSettingsBlock(path []string) bool {
@@ -132,7 +142,11 @@ func (a *keyAudit) expand(task keyTask) {
 	if slices.Contains(changeableKeys, joined) || slices.Contains(a.otherForms, joined) {
 		return
 	}
-	if isSettingsBlock(task.path) && !a.judgedBlock(joined) {
+	if isSettingsBlock(task.path) && !a.judgesBlock(joined) {
+		return
+	}
+	if !task.wanted && task.present && holdsNoKeys(task.got) {
+		a.compareLeaf(task, joined)
 		return
 	}
 	task.present = task.present && task.got != nil
@@ -303,7 +317,7 @@ func union(documents ...map[string]any) map[string]any {
 	return keys
 }
 
-func entryKeysInOtherCase(document map[string]any, disabled []string) []Finding {
+func entryKeysNotLowercase(document map[string]any, disabled []string) []Finding {
 	paths := [][]string{}
 	for _, rule := range enforcedRules(disabled) {
 		for i := range rule.Settings {
@@ -329,15 +343,28 @@ func entryKeysInOtherCase(document map[string]any, disabled []string) []Finding 
 				continue
 			}
 			for _, key := range slices.Sorted(maps.Keys(entry)) {
-				if key == strings.ToLower(key) {
+				field := fieldName(key)
+				if key == field {
 					continue
 				}
 				findings = append(findings, Finding{Message: fmt.Sprintf(
 					"%s entry %d has the key %s, which golangci-lint reads as %s — "+
-						"write it as %s", strings.Join(path, "."), at+1, key,
-					strings.ToLower(key), strings.ToLower(key))})
+						"write it as %s", strings.Join(path, "."), at+1, key, field, field)})
 			}
 		}
 	}
 	return findings
+}
+
+func fieldName(key string) string {
+	return strings.Map(func(letter rune) rune {
+		folded := unicode.SimpleFold(letter)
+		for range utf8.UTFMax * 2 {
+			if folded < utf8.RuneSelf {
+				return unicode.ToLower(folded)
+			}
+			folded = unicode.SimpleFold(folded)
+		}
+		return unicode.ToLower(letter)
+	}, key)
 }

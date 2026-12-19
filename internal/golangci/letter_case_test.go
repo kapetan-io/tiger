@@ -9,9 +9,9 @@ import (
 	"github.com/kapetan-io/tiger/internal/command"
 )
 
-// entryKey adds key: value to the entry of the list at path whose field
+// entryKeySet adds key: value to the entry of the list at path whose field
 // holds match.
-type entryKey struct {
+type entryKeySet struct {
 	path  string
 	field string
 	match string
@@ -19,7 +19,7 @@ type entryKey struct {
 	value any
 }
 
-func (e entryKey) edit(t *testing.T, config map[string]any) {
+func (e entryKeySet) edit(t *testing.T, config map[string]any) {
 	at := block(t, config, e.path)
 	list, isList := at.parent[at.key].([]any)
 	require.True(t, isList)
@@ -38,9 +38,9 @@ func (e entryKey) edit(t *testing.T, config map[string]any) {
 //
 // Goal: golangci-lint reads config keys without regard to case, so a block
 // such as ERRCHECK beside errcheck is read as errcheck and may replace it.
-// The audit judges such a block as it judges the block it is read as, so
-// tiger golangci exits 1 and names every key under it, as it does for any
-// key tiger's baseline doesn't set.
+// The audit doesn't leave such a block to the repo, as it does the block of a
+// linter no auto rule uses, so tiger golangci exits 1 and names every key
+// under it, as it does for any key tiger's baseline doesn't set.
 func TestGolangciAuditRejectsASettingsBlockSpelledInOtherCase(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -92,7 +92,7 @@ func TestGolangciAuditRejectsAnEntryKeySpelledInOtherCase(t *testing.T) {
 	}{
 		{
 			name: "banScopedByPkg",
-			edit: entryKey{
+			edit: entryKeySet{
 				path: "linters.settings.forbidigo.forbid", field: "pattern",
 				match: `^time\.Sleep$`, key: "Pkg", value: "^nothing$",
 			}.edit,
@@ -102,7 +102,7 @@ func TestGolangciAuditRejectsAnEntryKeySpelledInOtherCase(t *testing.T) {
 		},
 		{
 			name: "reviveRuleDisabled",
-			edit: entryKey{
+			edit: entryKeySet{
 				path: "linters.settings.revive.rules", field: "name", match: "var-naming",
 				key: "Disabled", value: true,
 			}.edit,
@@ -149,5 +149,207 @@ func TestGolangciAuditRejectsASettingsBlockOnlySpelledInOtherCase(t *testing.T) 
 	assert.Contains(t, got.stdout, "linters.settings.Errcheck.check-blank is set, but tiger's "+
 		"baseline doesn't set it — remove linters.settings.Errcheck.check-blank\n")
 	assert.Contains(t, got.stdout, "TS-E01: linters.settings.errcheck.check-blank isn't set")
+	assert.Empty(t, got.stderr)
+}
+
+// TestGolangciAuditRejectsAKeySpelledInOtherCaseUnderAJudgedBlock covers
+// keys one level or more below the settings block of a linter tiger enforces.
+//
+// Goal: golangci-lint reads Check-blank as check-blank and Forbid as forbid,
+// so a key spelled in other case beside the baseline's may replace its value.
+// The audit names such a key as one tiger's baseline doesn't set, so tiger
+// golangci exits 1.
+func TestGolangciAuditRejectsAKeySpelledInOtherCaseUnderAJudgedBlock(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		edit keyEdit
+		want string
+	}{
+		{
+			name: "leafBesideItsKey",
+			edit: set("linters.settings.errcheck.Check-blank", false),
+			want: "linters.settings.errcheck.Check-blank is set, but tiger's baseline doesn't " +
+				"set it — remove linters.settings.errcheck.Check-blank\n" +
+				"tiger: 1 auto rules unenforced\n",
+		},
+		{
+			name: "listBesideItsKey",
+			edit: set("linters.settings.forbidigo.Forbid", []any{}),
+			want: "linters.settings.forbidigo.Forbid is set, but tiger's baseline doesn't " +
+				"set it — remove linters.settings.forbidigo.Forbid\n" +
+				"tiger: 1 auto rules unenforced\n",
+		},
+		{
+			name: "depguardRuleBesideItsKey",
+			edit: set("linters.settings.depguard.rules.Reflect", map[string]any{
+				"deny": []any{},
+			}),
+			want: "linters.settings.depguard.rules.Reflect.deny is set, but tiger's baseline " +
+				"doesn't set it — remove linters.settings.depguard.rules.Reflect.deny\n" +
+				"tiger: 1 auto rules unenforced\n",
+		},
+		{
+			name: "formatterBesideItsBlock",
+			edit: set("formatters.settings.GCI", map[string]any{"sections": []any{"standard"}}),
+			want: "formatters.settings.GCI.sections is set, but tiger's baseline doesn't " +
+				"set it — remove formatters.settings.GCI.sections\n" +
+				"tiger: 1 auto rules unenforced\n",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := run(t, "golangci", "-C", initThenChange(t, test.edit))
+			assert.Equal(t, command.ExitFindings, got.code)
+			assert.Equal(t, test.want, got.stdout)
+			assert.Empty(t, got.stderr)
+		})
+	}
+}
+
+// TestGolangciAuditRejectsAnEntryKeyBesideItsLowercaseSpelling covers an
+// entry holding one key twice, once lowercase and once in other case, in the
+// lists tiger's baseline holds entries in.
+//
+// Goal: golangci-lint reads Path and path in one exclusion entry as the same
+// field and keeps one of them, and likewise Pkg and pkg in a depguard deny
+// entry, so tiger golangci exits 1 and names the entry and the key.
+func TestGolangciAuditRejectsAnEntryKeyBesideItsLowercaseSpelling(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		edit keyEdit
+		want string
+	}{
+		{
+			name: "exclusionPath",
+			edit: entryKeySet{
+				path: "linters.exclusions.rules", field: "path", match: `_test\.go`,
+				key: "Path", value: ".*",
+			}.edit,
+			want: "TS-E03: linters.exclusions.rules doesn't exclude wrapcheck for _test\\.go, " +
+				"which tiger's baseline for the rule \"capture where an error enters\" " +
+				"needs — copy it from tiger golangci --print (tests return errors as they are)\n" +
+				"linters.exclusions.rules entry 1 has the key Path, which golangci-lint " +
+				"reads as path — write it as path\n" +
+				"tiger: 2 auto rules unenforced\n",
+		},
+		{
+			name: "depguardDenyPkg",
+			edit: entryKeySet{
+				path: "linters.settings.depguard.rules.reflect.deny", field: "pkg",
+				match: "reflect", key: "Pkg", value: "nothing",
+			}.edit,
+			want: "linters.settings.depguard.rules.reflect.deny entry 1 has the key Pkg, " +
+				"which golangci-lint reads as pkg — write it as pkg\n" +
+				"tiger: 1 auto rules unenforced\n",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := run(t, "golangci", "-C", initThenChange(t, test.edit))
+			assert.Equal(t, command.ExitFindings, got.code)
+			assert.Equal(t, test.want, got.stdout)
+			assert.Empty(t, got.stderr)
+		})
+	}
+}
+
+// TestGolangciAuditPassesKeysSpelledInOtherCaseForADisabledLinter covers a
+// linter linters.disable lists.
+//
+// Goal: the settings of a linter linters.disable lists are the repo's to fill
+// however they are spelled, so a capitalised block or entry key for it adds
+// no finding.
+func TestGolangciAuditPassesKeysSpelledInOtherCaseForADisabledLinter(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		edit keyEdit
+	}{
+		{
+			name: "block",
+			edit: set("linters.settings.Forbidigo", map[string]any{"analyze-types": false}),
+		},
+		{
+			name: "entryKey",
+			edit: entryKeySet{
+				path: "linters.settings.forbidigo.forbid", field: "pattern",
+				match: `^time\.Sleep$`, key: "Pkg", value: "^nothing$",
+			}.edit,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := run(t, "golangci", "-C", initThenChange(t,
+				dropped("linters.enable", "forbidigo"),
+				set("linters.disable", []any{"forbidigo"}), test.edit))
+			assert.Equal(t, command.ExitClean, got.code)
+			assert.Empty(t, got.stdout)
+			assert.Empty(t, got.stderr)
+		})
+	}
+}
+
+// TestGolangciAuditRejectsAnEmptyKeySpelledInOtherCase covers a key spelled
+// in other case that holds no keys of its own.
+//
+// Goal: golangci-lint reads ERRCHECK: {} as errcheck: {} and may apply it in
+// place of the baseline's block, so a key the baseline doesn't set that holds
+// an empty block or null is named like any other, and tiger golangci exits 1.
+func TestGolangciAuditRejectsAnEmptyKeySpelledInOtherCase(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		edit keyEdit
+		want string
+	}{
+		{
+			name: "emptyBlockBesideItsBlock",
+			edit: set("linters.settings.ERRCHECK", map[string]any{}),
+			want: "linters.settings.ERRCHECK is set, but tiger's baseline doesn't set it — " +
+				"remove linters.settings.ERRCHECK\n",
+		},
+		{
+			name: "nullBlockBesideItsBlock",
+			edit: set("linters.settings.ERRCHECK", nil),
+			want: "linters.settings.ERRCHECK is set, but tiger's baseline doesn't set it — " +
+				"remove linters.settings.ERRCHECK\n",
+		},
+		{
+			name: "nullKeyBesideItsKey",
+			edit: set("linters.settings.errcheck.CHECK-BLANK", nil),
+			want: "linters.settings.errcheck.CHECK-BLANK is set, but tiger's baseline doesn't " +
+				"set it — remove linters.settings.errcheck.CHECK-BLANK\n",
+		},
+		{
+			name: "emptySettingsBesideSettings",
+			edit: set("linters.Settings", map[string]any{}),
+			want: "linters.Settings is set, but tiger's baseline doesn't set it — " +
+				"remove linters.Settings\n",
+		},
+		{
+			name: "emptyLintersBesideLinters",
+			edit: set("Linters", map[string]any{}),
+			want: "Linters is set, but tiger's baseline doesn't set it — remove Linters\n",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := run(t, "golangci", "-C", initThenChange(t, test.edit))
+			assert.Equal(t, command.ExitFindings, got.code)
+			assert.Equal(t, test.want+"tiger: 1 auto rules unenforced\n", got.stdout)
+			assert.Empty(t, got.stderr)
+		})
+	}
+}
+
+// TestGolangciAuditRejectsAnEntryKeyThatFoldsToLowercase covers an entry key
+// with a letter that is lowercase but folds to an ASCII letter.
+//
+// Goal: golangci-lint matches entry keys to fields under Unicode case
+// folding, so it reads diſabled, with a long s, as disabled and switches the
+// revive rule off. So tiger golangci exits 1 and names the key.
+func TestGolangciAuditRejectsAnEntryKeyThatFoldsToLowercase(t *testing.T) {
+	got := run(t, "golangci", "-C", initThenChange(t, entryKeySet{
+		path: "linters.settings.revive.rules", field: "name", match: "var-naming",
+		key: "diſabled", value: true,
+	}.edit))
+	assert.Equal(t, command.ExitFindings, got.code)
+	assert.Equal(t, "linters.settings.revive.rules entry 1 has the key diſabled, which "+
+		"golangci-lint reads as disabled — write it as disabled\n"+
+		"tiger: 1 auto rules unenforced\n", got.stdout)
 	assert.Empty(t, got.stderr)
 }

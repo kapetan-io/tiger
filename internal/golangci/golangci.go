@@ -55,7 +55,7 @@ func Verify(dir string) ([]Finding, error) {
 	}
 	findings = append(findings, verifyKeys(document, module, disabled)...)
 	findings = append(findings, blanketExclusions(document, disabled)...)
-	findings = append(findings, entryKeysInOtherCase(document, disabled)...)
+	findings = append(findings, entryKeysNotLowercase(document, disabled)...)
 	sort.Slice(findings, func(i, j int) bool {
 		coded := findings[i].RuleID != ""
 		if coded != (findings[j].RuleID != "") {
