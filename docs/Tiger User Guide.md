@@ -89,16 +89,12 @@ keys above. A key such as wrapcheck's `extra-ignore-sigs: ["("]` switches the ch
 other key is a finding. A rule's list may still gain elements, such as one more `forbidigo` ban.
 The block of a linter no auto rule uses, or one listed under `linters.disable`, is yours.
 
-golangci-lint reads config keys without regard to letter case, so it reads `ERRCHECK:` as
-`errcheck:`, and beside `errcheck:` it may apply the `ERRCHECK:` block in its place. Tiger's
-baseline spells each key one way, so outside the blocks that are yours, a key spelled in other
-case, such as `ERRCHECK:` beside `errcheck:` or in its place, is a key the baseline doesn't set,
-and the audit names each key under it. Beside the key golangci-lint reads it as, the audit also
-names it, or a key under it, when it holds nothing, as in `ERRCHECK: {}` or
-`ERRCHECK: {check-blank: null}`. In the entries of a list an enforced rule holds entries in, such
-as forbidigo's bans, depguard's denies and revive's rules, golangci-lint reads `Pkg:` as `pkg:` and
-`Disabled:` as `disabled:`, while the audit compares only the lowercase key. So the audit names
-any key in such an entry that isn't spelled in lowercase.
+golangci-lint lowercases config keys outside lists, so `ERRCHECK:` beside `errcheck:` may replace
+it. Two keys that lowercase alike are a finding wherever they sit, and outside the blocks that are
+yours, a key spelled other than as the baseline spells it is a key the baseline doesn't set. In an
+entry of a list an enforced rule holds entries in, such as a forbidigo ban, golangci-lint matches
+`Pkg:` to the field `pkg` under case folding, so the audit names a key that folds to another
+spelling.
 
 An entry you add to `linters.exclusions.rules` needs a literal character in its `path`, `text` or
 `source` when it names a linter an auto rule uses and `linters.disable` doesn't list, or when it
