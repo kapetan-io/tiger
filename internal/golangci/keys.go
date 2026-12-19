@@ -108,6 +108,12 @@ func enforcedBlocks(disabled []string) []string {
 	return blocks
 }
 
+func (a *keyAudit) judgedBlock(joined string) bool {
+	return slices.ContainsFunc(a.enforcedBlocks, func(block string) bool {
+		return strings.EqualFold(block, joined)
+	})
+}
+
 func isSettingsBlock(path []string) bool {
 	return len(path) == 3 && inSettingsSection(path)
 }
@@ -126,7 +132,7 @@ func (a *keyAudit) expand(task keyTask) {
 	if slices.Contains(changeableKeys, joined) || slices.Contains(a.otherForms, joined) {
 		return
 	}
-	if isSettingsBlock(task.path) && !slices.Contains(a.enforcedBlocks, joined) {
+	if isSettingsBlock(task.path) && !a.judgedBlock(joined) {
 		return
 	}
 	task.present = task.present && task.got != nil
@@ -295,4 +301,43 @@ func union(documents ...map[string]any) map[string]any {
 		maps.Copy(keys, document)
 	}
 	return keys
+}
+
+func entryKeysInOtherCase(document map[string]any, disabled []string) []Finding {
+	paths := [][]string{}
+	for _, rule := range enforcedRules(disabled) {
+		for i := range rule.Settings {
+			setting := &rule.Settings[i]
+			wanted, isList := setting.Want.([]any)
+			if !isList || !containment(wanted) || slices.ContainsFunc(paths,
+				func(path []string) bool { return slices.Equal(path, setting.Path) }) {
+				continue
+			}
+			paths = append(paths, setting.Path)
+		}
+	}
+	findings := []Finding{}
+	for _, path := range paths {
+		got, _ := lookup(document, path)
+		entries, isList := got.([]any)
+		if !isList {
+			continue
+		}
+		for at, element := range entries {
+			entry, isEntry := element.(map[string]any)
+			if !isEntry {
+				continue
+			}
+			for _, key := range slices.Sorted(maps.Keys(entry)) {
+				if key == strings.ToLower(key) {
+					continue
+				}
+				findings = append(findings, Finding{Message: fmt.Sprintf(
+					"%s entry %d has the key %s, which golangci-lint reads as %s — "+
+						"write it as %s", strings.Join(path, "."), at+1, key,
+					strings.ToLower(key), strings.ToLower(key))})
+			}
+		}
+	}
+	return findings
 }

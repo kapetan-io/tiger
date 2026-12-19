@@ -89,6 +89,13 @@ keys above. A key such as wrapcheck's `extra-ignore-sigs: ["("]` switches the ch
 other key is a finding. A rule's list may still gain elements, such as one more `forbidigo` ban.
 The block of a linter no auto rule uses, or one listed under `linters.disable`, is yours.
 
+golangci-lint reads config keys without regard to letter case, so it reads `ERRCHECK:` as
+`errcheck:`, and of two blocks that differ only in case it may apply either one. The audit judges a
+settings block spelled in other case, such as `ERRCHECK:` beside `errcheck:`, as it judges the block
+golangci-lint reads it as, so each key in it is a finding. In the entries of a list the baseline
+holds, such as forbidigo's bans or revive's rules, golangci-lint reads `Pkg:` as `pkg:` and
+`Disabled:` as `disabled:`, so the audit names any key in such an entry that isn't lowercase.
+
 An entry you add to `linters.exclusions.rules` needs a literal character in its `path`, `text` or
 `source` when it names a linter an auto rule uses and `linters.disable` doesn't list, or when it
 names no linter (golangci-lint then applies it to every linter). An entry such as

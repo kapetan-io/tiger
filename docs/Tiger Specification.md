@@ -1980,6 +1980,10 @@ also add `linters.exclusions.generated: strict` or `disable`, the `common-false-
 none of them hides a finding the baseline reports. Any
 other key that differs, such as `linters.exclusions.paths`, is reported by name. A linter listed
 under `linters.disable` is left off on purpose, and the audit skips the rules it enforces.
+golangci-lint reads keys without regard to letter case, so the audit judges a settings block spelled
+in other case than one it judges, such as `ERRCHECK` beside `errcheck`, as that block, and reports a
+key that isn't lowercase in an entry of a list the baseline holds entries in, such as `Pkg` in a
+forbidigo ban.
 
 `tiger.yaml` carries the facts a repository tells the analyzers about its world. It is versioned,
 and each entry is a value, a reason a reviewer accepted, and an optional list of packages it applies
