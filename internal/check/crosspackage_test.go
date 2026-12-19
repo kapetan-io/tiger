@@ -269,13 +269,13 @@ func looseThroughModuleFinding(pkg string) string {
 }
 
 // TestCheckDependencyFactsReachThroughOtherModule covers a comparator a
-// package reaches only through a package in another module, which tiger does
-// not load.
+// package reaches only through a chain of two packages in another module,
+// neither of which tiger loads.
 //
-// Goal: aaa and zzz have the same body, and sort raw2's values through via's
-// aliases for them. Both accept via.K.Compare and flag via.L.Compare, alone
-// and together, so the verdict does not depend on whether the package's
-// import path sorts before or after raw2's.
+// Goal: aaa and zzz have the same body, and sort raw2's values through via,
+// whose names for them come from via/hop. Both accept via.K.Compare and flag
+// via.L.Compare, alone and together, so the verdict does not depend on
+// whether the package's import path sorts before or after raw2's.
 func TestCheckDependencyFactsReachThroughOtherModule(t *testing.T) {
 	const fixture = "testdata/fixtures/othermodule"
 	for _, pkg := range []string{"aaa", "zzz"} {
@@ -285,9 +285,37 @@ func TestCheckDependencyFactsReachThroughOtherModule(t *testing.T) {
 		assert.Equal(t, looseThroughModuleFinding(pkg)+"tiger: 1 blocking\n", got.stdout)
 	}
 
+	both := run(t, "check", "-C", fixture, "./aaa", "./zzz")
+	assert.Equal(t, command.ExitFindings, both.code)
+	assert.Empty(t, both.stderr)
+	assert.Equal(t, looseThroughModuleFinding("aaa")+looseThroughModuleFinding("zzz")+
+		"tiger: 2 blocking\n", both.stdout)
+}
+
+// looseThroughHopFinding is ext's external test sorting by hop.L.Compare,
+// which reaches raw2.Loose.Compare and skips a field.
+const looseThroughHopFinding = "ext/ext_test.go:13:24: TS-T02: this iterator yields map " +
+	"entries in a different order every run — pass it straight to slices.Sorted, or to " +
+	"slices.SortedFunc with a comparator that compares every field with cmp.Compare — " +
+	"see `tiger pattern sorted-map-output`\n"
+
+// TestCheckDependencyFactsReachExternalTestThroughOtherModule covers an
+// external test package that reaches a comparator only through a package in
+// another module.
+//
+// Goal: ext holds only ext_test, which sorts raw2's values through hop's
+// names for them. It accepts hop.K.Compare and flags hop.L.Compare, alone and
+// in the whole run, even though "ext_test" sorts before "raw2".
+func TestCheckDependencyFactsReachExternalTestThroughOtherModule(t *testing.T) {
+	const fixture = "testdata/fixtures/othermodule"
+	alone := run(t, "check", "-C", fixture, "./ext")
+	assert.Equal(t, command.ExitFindings, alone.code)
+	assert.Empty(t, alone.stderr)
+	assert.Equal(t, looseThroughHopFinding+"tiger: 1 blocking\n", alone.stdout)
+
 	whole := run(t, "check", "-C", fixture, "./...")
 	assert.Equal(t, command.ExitFindings, whole.code)
 	assert.Empty(t, whole.stderr)
-	assert.Equal(t, looseThroughModuleFinding("aaa")+looseThroughModuleFinding("zzz")+
-		"tiger: 2 blocking\n", whole.stdout)
+	assert.Equal(t, looseThroughModuleFinding("aaa")+looseThroughHopFinding+
+		looseThroughModuleFinding("zzz")+"tiger: 3 blocking\n", whole.stdout)
 }

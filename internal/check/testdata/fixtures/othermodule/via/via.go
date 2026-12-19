@@ -1,9 +1,9 @@
-// Package via lives in a module tiger never loads and renames raw2's
-// comparable types, so a package in m reaches raw2 only through it.
+// Package via renames hop's names for raw2's types, so a package in m that
+// imports via reaches raw2 only through two packages tiger never loads.
 package via
 
-import "fixture.example/m/raw2"
+import "example.com/via/hop"
 
-type K = raw2.Good
+type K = hop.K
 
-type L = raw2.Loose
+type L = hop.L
