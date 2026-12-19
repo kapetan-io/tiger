@@ -74,7 +74,13 @@ func Run(
 	for _, pkg := range loaded {
 		named[pkg.PkgPath] = true
 	}
-	deps, err := loadModuleDependencies(root, patterns, named)
+	listed, err := packages.Load(
+		&packages.Config{Mode: listMode, Dir: root, Tests: true}, patterns...,
+	)
+	if err != nil {
+		return Report{}, fmt.Errorf("listing dependencies: %w", err)
+	}
+	deps, err := loadModuleDependencies(root, listed, named)
 	if err != nil {
 		return Report{}, err
 	}
@@ -84,7 +90,8 @@ func Run(
 	findings := []Finding{}
 	checked := []*packages.Package{}
 	visited := []string{}
-	for _, pkg := range packageOrder(append(loaded, deps...)) {
+	all := append(loaded, deps...)
+	for _, pkg := range packageOrder(all, importGraph(append(listed, all...))) {
 		if !named[pkg.PkgPath] {
 			if _, err := analyze(pkg, factPasses, store); err != nil {
 				return Report{}, err
@@ -182,7 +189,7 @@ func analyzerOrder(closure []*analysis.Analyzer) []*analysis.Analyzer {
 	return ordered
 }
 
-func packageOrder(loaded []*packages.Package) []*packages.Package {
+func packageOrder(loaded []*packages.Package, graph map[string][]string) []*packages.Package {
 	byID := map[string]*packages.Package{}
 	ids := make([]string, 0, len(loaded))
 	variantOf := map[string]string{}
@@ -193,21 +200,51 @@ func packageOrder(loaded []*packages.Package) []*packages.Package {
 			variantOf[plain] = pkg.ID
 		}
 	}
-	depsOf := func(id string) []string {
-		imports := byID[id].Imports
-		deps := []string{}
-		for _, path := range slices.Sorted(maps.Keys(imports)) {
-			if target, inSet := loadedImport(imports[path].ID, byID, variantOf); inSet {
-				deps = append(deps, target)
-			}
-		}
-		return deps
+	deps := map[string][]string{}
+	for _, id := range ids {
+		deps[id] = loadedDeps(id, graph, byID, variantOf)
 	}
 	ordered := make([]*packages.Package, 0, len(ids))
-	for _, id := range topological(ids, depsOf) {
+	for _, id := range topological(ids, func(id string) []string { return deps[id] }) {
 		ordered = append(ordered, byID[id])
 	}
 	return ordered
+}
+
+func importGraph(roots []*packages.Package) map[string][]string {
+	graph := map[string][]string{}
+	packages.Visit(roots, nil, func(pkg *packages.Package) {
+		for _, path := range slices.Sorted(maps.Keys(pkg.Imports)) {
+			graph[pkg.ID] = append(graph[pkg.ID], pkg.Imports[path].ID)
+		}
+	})
+	return graph
+}
+
+func loadedDeps(
+	id string,
+	graph map[string][]string,
+	byID map[string]*packages.Package,
+	variantOf map[string]string,
+) []string {
+	found := map[string]bool{}
+	seen := map[string]bool{}
+	work := append([]string{}, graph[id]...)
+	i := 0
+	for ; i < len(work) && i < worklist.NodesMax; i++ {
+		next := work[i]
+		if seen[next] {
+			continue
+		}
+		seen[next] = true
+		if target, inSet := loadedImport(next, byID, variantOf); inSet {
+			found[target] = true
+			continue
+		}
+		work = append(work, graph[next]...)
+	}
+	assert.Ok(i == len(work), "loadedDeps: worklist reached worklist.NodesMax")
+	return slices.Sorted(maps.Keys(found))
 }
 
 func loadedImport(
@@ -293,14 +330,8 @@ const listMode = packages.NeedName | packages.NeedImports | packages.NeedDeps |
 	packages.NeedModule
 
 func loadModuleDependencies(
-	root string, patterns []string, named map[string]bool,
+	root string, listed []*packages.Package, named map[string]bool,
 ) ([]*packages.Package, error) {
-	listed, err := packages.Load(
-		&packages.Config{Mode: listMode, Dir: root, Tests: true}, patterns...,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("listing dependencies: %w", err)
-	}
 	wanted := map[string]bool{}
 	packages.Visit(listed, nil, func(pkg *packages.Package) {
 		testMain := strings.HasSuffix(pkg.ID, ".test")

@@ -257,3 +257,37 @@ func TestCheckDependencyLoopLimitReachesPackageAlone(t *testing.T) {
 	whole := run(t, "check", "-C", "testdata/fixtures/depfacts", "./tuner", "./spin")
 	assert.Equal(t, alone, whole)
 }
+
+// looseThroughModuleFinding is the othermodule fixture's TS-T02 finding in a
+// package that sorts by via.L.Compare, which reaches raw2.Loose.Compare and
+// skips a field.
+func looseThroughModuleFinding(pkg string) string {
+	return pkg + "/" + pkg + ".go:13:65: TS-T02: this iterator yields map entries in a " +
+		"different order every run — pass it straight to slices.Sorted, or to " +
+		"slices.SortedFunc with a comparator that compares every field with cmp.Compare — " +
+		"see `tiger pattern sorted-map-output`\n"
+}
+
+// TestCheckDependencyFactsReachThroughOtherModule covers a comparator a
+// package reaches only through a package in another module, which tiger does
+// not load.
+//
+// Goal: aaa and zzz have the same body, and sort raw2's values through via's
+// aliases for them. Both accept via.K.Compare and flag via.L.Compare, alone
+// and together, so the verdict does not depend on whether the package's
+// import path sorts before or after raw2's.
+func TestCheckDependencyFactsReachThroughOtherModule(t *testing.T) {
+	const fixture = "testdata/fixtures/othermodule"
+	for _, pkg := range []string{"aaa", "zzz"} {
+		got := run(t, "check", "-C", fixture, "./"+pkg)
+		assert.Equal(t, command.ExitFindings, got.code)
+		assert.Empty(t, got.stderr)
+		assert.Equal(t, looseThroughModuleFinding(pkg)+"tiger: 1 blocking\n", got.stdout)
+	}
+
+	whole := run(t, "check", "-C", fixture, "./...")
+	assert.Equal(t, command.ExitFindings, whole.code)
+	assert.Empty(t, whole.stderr)
+	assert.Equal(t, looseThroughModuleFinding("aaa")+looseThroughModuleFinding("zzz")+
+		"tiger: 2 blocking\n", whole.stdout)
+}
