@@ -1,4 +1,4 @@
-package fixture // want package:`\[ts-c09writes.cell.f ts-c09writes.plain.n ts-c09writes.pool.size ts-c09writes/config.Config.Workers\] ceiling \[ts-c09writes.cell.f ts-c09writes.pool.size\]`
+package fixture // want package:`\[ts-c09writes.cell.f ts-c09writes.other.f ts-c09writes.plain.n ts-c09writes.pool.size ts-c09writes/config.Config.Workers\] ceiling \[ts-c09writes.cell.f ts-c09writes.pool.size\]`
 
 import "sync"
 

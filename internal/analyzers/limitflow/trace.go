@@ -658,6 +658,13 @@ func (t *tracer) joinAll(children []int) traceResult {
 	return merged
 }
 
+func (t *tracer) demands(found *traceResult) int {
+	if t.demand == ceiling {
+		return len(found.params) + len(found.fields)
+	}
+	return len(found.params)
+}
+
 func (t *tracer) joinAny(children []int) traceResult {
 	var best *traceResult
 	for _, child := range children {
@@ -665,7 +672,7 @@ func (t *tracer) joinAny(children []int) traceResult {
 		if !found.bounded() {
 			continue
 		}
-		if best == nil || len(found.params)+len(found.fields) < len(best.params)+len(best.fields) {
+		if best == nil || t.demands(&found) < t.demands(best) {
 			best = &found
 		}
 	}

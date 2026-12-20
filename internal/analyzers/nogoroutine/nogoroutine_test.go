@@ -19,10 +19,11 @@ import (
 // with the per-item message, and inside a loop with no count with the
 // every-time-around message; when several loops lack a count the innermost
 // decides. A loop with a count by counter.Count (a range over an integer, a
-// counted for loop that counts up from a constant, or one that counts down to
-// a constant) is silent here because limitflow judges its count where it
-// enters, so a go statement in it fires TS-C02 as outside any loop; counting
-// up from a variable or down to one has no count (direction.go). Every loop
+// counted for loop that counts up to its limit from any start, or one that
+// counts down from the start in its own init to a constant) is silent here
+// because limitflow judges its count where it enters, so a go statement in it
+// fires TS-C02 as outside any loop; counting down to a variable has no count
+// (direction.go). Every loop
 // around the start needs a count, and a loop outside a function declaration
 // never has one, because limitflow traces only declarations
 // (compliant_counted.go, failure_counted.go). This analyzer and limitflow

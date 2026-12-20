@@ -50,6 +50,19 @@ func TestCorpus(t *testing.T) {
 		"lib", "types", "store", "ts-s02", "strings")
 }
 
+// TestFieldMinCorpus runs the TS-S02 case of a min over a parameter and a
+// field.
+//
+// Goal: under TS-S02 a min whose operands are a parameter and a field clamped
+// where it is written demands the bound of the operand with fewer parameters
+// behind it, the field, so the argument passed for the parameter needs none
+// and TS-S02 output is the same as before the goroutine ceiling was added
+// (compliant.go). It is its own package because its field fact would land on
+// the first line of the ts-s02 corpus.
+func TestFieldMinCorpus(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), limitflow.Analyzer, "ts-s02fields")
+}
+
 // TestCeilingCorpus runs the TS-C09 count corpus.
 //
 // Goal: a loop that starts goroutines counts to a ceiling, a constant or a
