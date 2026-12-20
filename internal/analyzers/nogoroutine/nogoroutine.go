@@ -1,20 +1,21 @@
 // Package nogoroutine enforces TS-C02, TS-C03 and TS-C09: every goroutine
 // starts through a group that waits for it, packages that start goroutines
-// check for leaks in their tests, and loops don't spawn per item.
+// check for leaks in their tests, and a loop that starts goroutines counts to
+// a limit instead of running once per item. Whether that limit has a ceiling
+// is limitflow's half of TS-C09.
 package nogoroutine
 
 import (
 	"go/ast"
-	"go/token"
-	"strings"
 
 	"golang.org/x/tools/go/analysis"
 )
 
 var Analyzer = &analysis.Analyzer{
 	Name: "nogoroutine",
-	Doc:  "TS-C02, TS-C03 and TS-C09: every goroutine starts through a group that waits for it.",
-	Run:  run,
+	Doc: "TS-C02, TS-C03 and TS-C09: every goroutine starts through a group that waits " +
+		"for it, and a loop that starts goroutines counts to a limit.",
+	Run: run,
 }
 
 const (
@@ -23,15 +24,19 @@ const (
 	msgNoWaitFmt = "TS-C02: this %s starts a goroutine, but no Wait on the group is reached on " +
 		"the success path — Wait before returning, or from an exported method like " +
 		"Shutdown"
-	msgReactive = "TS-C09: this loop starts a goroutine per item, so the goroutines react to " +
-		"each item instead of working at their own pace — append the items to a bounded " +
-		"queue and drain it from one supervisor goroutine"
+	msgPerItem = "TS-C09: this loop starts a goroutine per item, so a burst of items becomes " +
+		"a burst of goroutines — put the items on a bounded queue and start a fixed number " +
+		"of workers that drain it, such as for range workersMax"
+	msgUncounted = "TS-C09: this loop starts a goroutine every time around and nothing " +
+		"limits how many times it runs — start a fixed number of workers before the loop, " +
+		"such as for range workersMax, and have the loop hand them work on a bounded queue"
 	msgNoLeakCheck = "TS-C03: this package starts goroutines but its tests have no goleak " +
 		"check — add a TestMain that calls goleak.VerifyTestMain(m)"
 )
 
 func run(pass *analysis.Pass) (any, error) {
 	owners := newOwners(pass)
+	counted := newLoops(pass)
 	starts := []ast.Node{}
 	for _, file := range pass.Files {
 		var ancestors []ast.Node
@@ -42,10 +47,10 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 			switch stmt := node.(type) {
 			case *ast.GoStmt:
-				check(pass, stmt, ancestors)
+				check(pass, counted, stmt, ancestors)
 				starts = append(starts, stmt)
 			case *ast.SelectorExpr:
-				if owners.checkStart(stmt, ancestors) {
+				if owners.checkStart(counted, stmt, ancestors) {
 					starts = append(starts, stmt)
 				}
 			}
@@ -57,27 +62,13 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-func check(pass *analysis.Pass, spawn *ast.GoStmt, ancestors []ast.Node) {
-	if insideLoop(ancestors) {
-		reportReactive(pass, spawn.Pos())
+func check(pass *analysis.Pass, counted *loops, spawn *ast.GoStmt, ancestors []ast.Node) {
+	if insideLoop(ancestors) && inTestFile(pass, spawn.Pos()) {
+		return
+	}
+	if loop := counted.uncounted(ancestors); loop != nil {
+		counted.report(spawn.Pos(), loop)
 		return
 	}
 	pass.Report(analysis.Diagnostic{Pos: spawn.Pos(), Category: "TS-C02", Message: msgUnowned})
-}
-
-func reportReactive(pass *analysis.Pass, pos token.Pos) {
-	if strings.HasSuffix(pass.Fset.PositionFor(pos, false).Filename, "_test.go") {
-		return
-	}
-	pass.Report(analysis.Diagnostic{Pos: pos, Category: "TS-C09", Message: msgReactive})
-}
-
-func insideLoop(ancestors []ast.Node) bool {
-	for _, node := range ancestors {
-		switch node.(type) {
-		case *ast.ForStmt, *ast.RangeStmt:
-			return true
-		}
-	}
-	return false
 }

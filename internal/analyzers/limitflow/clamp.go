@@ -234,6 +234,9 @@ func (t *tracer) declaredMaximum(expr ast.Expr) bool {
 	if t.reachable(expr) {
 		return true
 	}
+	if t.demand == ceiling {
+		return false
+	}
 	call, ok := ast.Unparen(expr).(*ast.CallExpr)
 	return ok && (t.isBuiltin(call, "len") || t.isBuiltin(call, "cap"))
 }

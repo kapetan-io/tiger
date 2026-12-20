@@ -12,9 +12,21 @@ import (
 // analysistest driver.
 //
 // Goal: bare goroutine spawns and groups nothing waits on fire as TS-C02,
-// reactive spawns inside a loop fire as TS-C09 instead, a package that starts
-// goroutines with no goleak check fires as TS-C03, and a started goroutine
-// whose group is waited on stays silent.
+// a package that starts goroutines with no goleak check fires as TS-C03, and
+// a started goroutine whose group is waited on stays silent.
+//
+// Goal, TS-C09: a goroutine start inside a loop over items fires at the start
+// with the per-item message, and inside a loop with no count with the
+// every-time-around message; when several loops lack a count the innermost
+// decides. A loop that counts to a limit, a counted for loop or a range over
+// an integer as counter.Limits reads them, is silent here because limitflow
+// judges its count where it enters, so a go statement in it fires TS-C02 as
+// outside any loop. Every loop around the start needs a count, and a loop
+// outside a function declaration never has one, because limitflow traces
+// only declarations (compliant_counted.go, failure_counted.go). In a test
+// file a start inside a loop is silent for TS-C09, and a go statement there
+// for TS-C02 too (ADR-0019). A loop that calls a helper which starts the
+// goroutine is a known miss (knownmiss_helper.go).
 //
 // Goal, TS-C03: only a TestMain calling goleak.VerifyTestMain counts; naming
 // another goleak function or calling it inside an `if false` body checks

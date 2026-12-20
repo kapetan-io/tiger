@@ -49,3 +49,29 @@ func TestCorpus(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), limitflow.Analyzer,
 		"lib", "types", "store", "ts-s02", "strings")
 }
+
+// TestCeilingCorpus runs the TS-C09 count corpus.
+//
+// Goal: a loop that starts goroutines counts to a ceiling, a constant or a
+// value clamped against a declared maximum, and a count without one is
+// reported where it enters the program: the loop header for a package
+// variable or a call, the argument for a parameter, the written value for a
+// field (failure.go). A call the trace cannot see into, a function literal's
+// parameter and a count built by n++ have no ceiling. A length is never a
+// ceiling, in a header, a variable, an argument, a helper's result, a range
+// key or a clamp's maximum (failure_length.go); a helper's result records
+// which it is, so a helper returning a length prints the length message.
+// Ceiling limits are judged before plain ones across the package, so a value
+// both rules reject prints the TS-C09 line only, whichever loop comes first
+// (failure_both_rules.go). A clamp in the callee, a caller, another package
+// or at a field's write passes, a loop whose condition joins two limits needs
+// a ceiling on one, and n = min(n, len(x)) never raises n, so n keeps its
+// caller's ceiling (compliant.go, pool). A goroutine loop in a generated file
+// asks its callers for nothing, because the driver drops findings in the
+// file itself and a finding at a hand-written caller would be new on upgrade
+// (compliant_generated_caller.go). The facts pin which parameters and fields
+// carry the ceiling demand across packages.
+func TestCeilingCorpus(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), limitflow.Analyzer,
+		"ts-c09/pool", "ts-c09")
+}

@@ -46,6 +46,22 @@ func Terms(scope mutation.Scope, loop *ast.ForStmt) []Term {
 	return terms
 }
 
+func Limits(scope mutation.Scope, loop ast.Stmt) []ast.Expr {
+	switch stmt := loop.(type) {
+	case *ast.ForStmt:
+		var limits []ast.Expr
+		for _, term := range Terms(scope, stmt) {
+			limits = append(limits, term.Limit)
+		}
+		return limits
+	case *ast.RangeStmt:
+		if intrange.IsInteger(scope.Info().TypeOf(stmt.X)) {
+			return []ast.Expr{stmt.X}
+		}
+	}
+	return nil
+}
+
 var addsOrSubtracts = map[token.Token]bool{token.ADD_ASSIGN: true, token.SUB_ASSIGN: true}
 
 func Counted(scope mutation.Scope, loop *ast.ForStmt) bool {

@@ -7,7 +7,7 @@ import (
 
 	"github.com/kapetan-io/tiger/internal/analyzers/internal/condition"
 	"github.com/kapetan-io/tiger/internal/analyzers/internal/counter"
-	"github.com/kapetan-io/tiger/internal/analyzers/internal/intrange"
+	"github.com/kapetan-io/tiger/internal/analyzers/internal/goroutine"
 )
 
 type sinkKind int
@@ -27,20 +27,21 @@ const (
 
 type sink struct {
 	kind   sinkKind
-	expr   ast.Expr
+	exprs  []ast.Expr
 	mode   reach
+	demand strength
 	callee *types.Func
 	index  int
 	field  *types.Var
 }
 
-func (s *state) active(candidate sink) bool {
+func (s *state) active(candidate *sink) bool {
 	if candidate.kind == callArg {
-		return slices.Contains(s.limitParamsOf(candidate.callee), candidate.index)
+		return slices.Contains(s.limitParamsOf(candidate.callee, candidate.demand), candidate.index)
 	}
 	if candidate.kind == fieldWrite {
 		key := s.fieldKey(candidate.field)
-		return key != "" && s.limitFields[key]
+		return key != "" && s.demands[candidate.demand].fields[key]
 	}
 	return true
 }
@@ -52,25 +53,39 @@ func (s *state) sinksIn(fn *function) []sink {
 		case *ast.ForStmt:
 			found = append(found, s.limitsOf(fn, node)...)
 		case *ast.RangeStmt:
-			if intrange.IsInteger(s.pass.TypesInfo.TypeOf(node.X)) {
-				found = append(found, sink{kind: loopLimit, expr: node.X, mode: atHeader})
-			}
+			found = append(found, s.limitsOf(fn, node)...)
 		case *ast.CallExpr:
-			found = append(found, s.argumentsOf(node)...)
+			found = append(found, bothStrengths(s.argumentsOf(node))...)
 		case *ast.CompositeLit:
-			found = append(found, s.literalFields(node)...)
+			found = append(found, bothStrengths(s.literalFields(node))...)
 		case *ast.AssignStmt:
-			found = append(found, s.assignedFields(node)...)
+			found = append(found, bothStrengths(s.assignedFields(node))...)
 		}
 		return true
 	})
 	return found
 }
 
-func (s *state) limitsOf(fn *function, loop *ast.ForStmt) []sink {
+func (s *state) limitsOf(fn *function, loop ast.Stmt) []sink {
+	limits := counter.Limits(fn.scope, loop)
 	var found []sink
-	for _, term := range counter.Terms(fn.scope, loop) {
-		found = append(found, sink{kind: loopLimit, expr: term.Limit, mode: atHeader})
+	for _, limit := range limits {
+		found = append(found, sink{kind: loopLimit, exprs: []ast.Expr{limit}, mode: atHeader})
+	}
+	if len(limits) > 0 && !fn.generated && goroutine.Holds(s.pass.TypesInfo, loop) {
+		found = append(found, sink{
+			kind: loopLimit, exprs: limits, mode: atHeader, demand: ceiling,
+		})
+	}
+	return found
+}
+
+func bothStrengths(bounds []sink) []sink {
+	found := slices.Clone(bounds)
+	for i := range bounds {
+		candidate := bounds[i]
+		candidate.demand = ceiling
+		found = append(found, candidate)
 	}
 	return found
 }
@@ -87,7 +102,8 @@ func (s *state) argumentsOf(call *ast.CallExpr) []sink {
 			continue
 		}
 		found = append(found, sink{
-			kind: callArg, expr: arg, mode: downstream, callee: callee, index: i - offset,
+			kind: callArg, exprs: []ast.Expr{arg}, mode: downstream, callee: callee,
+			index: i - offset,
 		})
 	}
 	return found
@@ -135,7 +151,7 @@ func (s *state) literalFields(literal *ast.CompositeLit) []sink {
 		}
 		if field, isVar := s.pass.TypesInfo.Uses[key].(*types.Var); isVar && field.IsField() {
 			found = append(found, sink{
-				kind: fieldWrite, expr: pair.Value, mode: downstream, field: field,
+				kind: fieldWrite, exprs: []ast.Expr{pair.Value}, mode: downstream, field: field,
 			})
 		}
 	}
@@ -158,7 +174,7 @@ func (s *state) assignedFields(assign *ast.AssignStmt) []sink {
 		}
 		if field, isVar := selection.Obj().(*types.Var); isVar {
 			found = append(found, sink{
-				kind: fieldWrite, expr: assign.Rhs[i], mode: downstream, field: field,
+				kind: fieldWrite, exprs: []ast.Expr{assign.Rhs[i]}, mode: downstream, field: field,
 			})
 		}
 	}

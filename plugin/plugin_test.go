@@ -1,8 +1,10 @@
 package plugin_test
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -10,6 +12,7 @@ import (
 	"github.com/golangci/plugin-module-register/register"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/analysistest"
 
 	"github.com/kapetan-io/tiger/internal/rules"
@@ -375,4 +378,48 @@ func TestPluginPointersMatchTheRegistryWithinTheCap(t *testing.T) {
 	assert.Positive(t, fired["TS-S03"])
 	assert.Equal(t, " — see `tiger pattern shutdown-loop`", rules.Pointer("TS-S03"))
 	assert.Equal(t, " — see `tiger pattern --rule TS-S02`", rules.Pointer("TS-S02"))
+}
+
+// TestPluginRunsGoroutineCountOnce covers TS-C09 under golangci-lint, where
+// nogoroutine judges the loops around a goroutine start and limitflow judges
+// a counted loop's ceiling.
+//
+// Goal: analysis.Validate accepts the analyzers the plugin hands
+// golangci-lint, so the two analyzers share no Fact type through a Requires
+// edge, and each TS-C09 finding in both corpora prints once at its position.
+func TestPluginRunsGoroutineCountOnce(t *testing.T) {
+	build, err := register.GetPlugin("tiger")
+	require.NoError(t, err)
+	built, err := build(nil)
+	require.NoError(t, err)
+	analyzers, err := built.BuildAnalyzers()
+	require.NoError(t, err)
+	require.NoError(t, analysis.Validate(analyzers))
+
+	categories := map[string]bool{}
+	for _, analyzer := range analyzers {
+		if analyzer.Name != "nogoroutine" && analyzer.Name != "limitflow" {
+			continue
+		}
+		testdata, err := filepath.Abs(
+			filepath.Join("..", "internal", "analyzers", analyzer.Name, "testdata"),
+		)
+		require.NoError(t, err)
+		// The corpus loads twice, as a package and as its test variant, so
+		// a finding prints once per run of a package.
+		for _, result := range analysistest.Run(quietRun{}, testdata, analyzer, "ts-c09") {
+			seen := map[string]int{}
+			for _, diagnostic := range result.Diagnostics {
+				if !strings.HasPrefix(diagnostic.Message, "TS-C09: ") {
+					continue
+				}
+				seen[result.Pass.Fset.Position(diagnostic.Pos).String()]++
+				categories[diagnostic.Category] = true
+			}
+			for _, position := range slices.Sorted(maps.Keys(seen)) {
+				assert.Equal(t, 1, seen[position], position)
+			}
+		}
+	}
+	assert.Equal(t, map[string]bool{"TS-C09": true, "TS-C09-ceiling": true}, categories)
 }
