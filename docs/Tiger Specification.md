@@ -932,12 +932,12 @@ Enforce. `nogoroutine` (custom) structurally, for a goroutine start (a `go` stat
 for the count; the design is `review`. A loop over items (a slice, map, channel, string or
 iterator) or a loop with no count is a finding at the start, and so is a loop outside a function
 declaration. A loop that counts to a limit (a range over an integer, or a counted `for` loop that counts up
-from a constant or down to one) is accepted when the count has a ceiling: a constant, or a value
+to its limit or down to a constant) is accepted when the count has a ceiling: a constant, or a value
 clamped against a constant maximum by `min` or by an `if` that rejects it. The count is traced the way TS-S02 traces a loop limit,
 through parameters, struct fields and function results, and judged where it enters the program,
 so a clamp in a caller, in another package or at a struct field's write counts. A length is never
 a ceiling, and neither is a call the trace cannot see into, a function literal's parameter, a
-slice's range key or a count grown by `n++` or `n += x`. Every loop around the start needs a count. An
+slice's range key or a count grown by `n++` or a compound assignment. Every loop around the start needs a count. An
 accepted start is still held to `TS-C02` and `TS-C03`. A value that fails both this rule and
 TS-S02 (limit) is reported once, under this rule. `SetLimit` is not read. `_test.go` files are not
 checked: a concurrency test fans out on purpose, and a single-worker queue would defeat it.

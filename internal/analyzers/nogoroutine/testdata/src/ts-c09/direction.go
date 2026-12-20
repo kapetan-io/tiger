@@ -12,15 +12,28 @@ func countDownToConstant(n int) {
 	wg.Wait()
 }
 
-// Counting up from a variable, or down to one, leaves the count to a value
-// below the limit that nothing bounds, so the loop has no count.
+// A loop that counts up counts to its limit, whatever it starts from, as in a
+// loop over pairs. A very negative start is a known gap.
 func countUpFromVariable(n int) {
 	var wg sync.WaitGroup
 	for i := n; i < workersMax; i++ {
-		wg.Go(work) // want `TS-C09: this loop starts a goroutine every time around`
+		wg.Go(work)
 	}
 	wg.Wait()
 }
+
+func pairs() {
+	var wg sync.WaitGroup
+	for i := 0; i < workersMax; i++ {
+		for j := i + 1; j < workersMax; j++ {
+			wg.Go(work)
+		}
+	}
+	wg.Wait()
+}
+
+// Counting down to a variable leaves the count to a value nothing bounds, so
+// the loop has no count.
 
 func countDownToVariable(n, floor int) {
 	var wg sync.WaitGroup

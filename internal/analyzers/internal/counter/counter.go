@@ -69,13 +69,13 @@ func Count(scope mutation.Scope, loop ast.Stmt) []ast.Expr {
 	}
 	var counts []ast.Expr
 	for _, term := range Terms(scope, forLoop) {
-		start, known := startOf(scope.Info(), forLoop.Init, term.Counter)
-		switch {
-		case !known:
-		case term.Down && constant(scope.Info(), term.Limit):
-			counts = append(counts, start)
-		case !term.Down && constant(scope.Info(), start):
+		if !term.Down {
 			counts = append(counts, term.Limit)
+			continue
+		}
+		start, known := startOf(scope.Info(), forLoop.Init, term.Counter)
+		if known && constant(scope.Info(), term.Limit) {
+			counts = append(counts, start)
 		}
 	}
 	return counts

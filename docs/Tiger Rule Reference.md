@@ -1377,9 +1377,9 @@ write counts, so `Start(min(cfg.Workers, workersMax))` passes when `Start(n int)
 A loop is read as counted when it is a range over an integer (`for range n`) or a `for`
 loop whose condition compares a counter with a limit, whose post statement steps the counter
 by a constant, and whose body neither writes the counter nor lets it escape. Its count is the
-limit when the counter starts at a constant and counts up, as in `for i := 0; i < n; i++`,
-and the start when it counts down to a constant, as in `for i := n; i > 0; i--`. A loop that
-counts up from a variable, or down to one, has no count. A package variable in the
+limit when the counter counts up, as in `for i := 0; i < n; i++` or `for j := i + 1; j < n; j++`,
+and the start in its own init when it counts down to a constant, as in
+`for i := n; i > 0; i--`. A loop that counts down to a variable has no count. A package variable in the
 condition is not read as a limit, because the loop could see it change; copy it to a local
 first. Any other loop is a loop with no count and fires at the start.
 
@@ -1466,14 +1466,17 @@ func Run(cfg Config) {
 ```
 
 A call the trace cannot see into, such as `runtime.NumCPU()`, a function literal's
-parameter, and a count grown by `n++`, `n += x` or `n = n + x` have no ceiling either; clamp
-each the same way. A struct field counts as written wherever a keyed or positional literal,
-an assignment, `++` or `+=` writes it. A loop that reads a field of a struct from another
+parameter, and a count grown by `n++`, a compound assignment such as `n += x` or `n *= 2`, or
+a write that reads itself such as `n = n + x` have no ceiling either; clamp each the same
+way. A struct field counts as written wherever a keyed or positional literal, an assignment,
+`++` or a compound assignment writes it. A loop that reads a field of a struct from another
 package is judged at the read, unless that package's own goroutine loops already ask for a
 ceiling on the field, because its writes there were checked before this package was.
 
 Lowering a count never raises it, so `n = min(n, len(jobs))` and
 `if n > len(jobs) { n = len(jobs) }` both keep the ceiling `n` already had from its caller.
+The `if` form counts only when the assignment is the first statement in the `if` body, so
+the condition still describes the value assigned.
 
 A loop whose condition joins two limits with `&&` stops at the smaller. When one limit is a
 constant or is clamped in the loop's own function, the loop has a ceiling. When both limits
@@ -1486,6 +1489,8 @@ the TS-C09 message.
 
 Known gaps: a count that is a parameter of a function nothing calls is never judged, and a
 count passed through a function value or an interface method is not followed, as for TS-S02.
+A loop that counts up is judged by its limit alone, so a very negative start, such as
+`for i := -1 << 40; i < workersMax; i++`, is not caught.
 A goroutine loop in a generated file is not checked, and neither are the counts its callers
 pass it, because tiger drops findings inside generated files. A loop whose count is a
 parameter can produce one finding per caller. A `//nolint` or golangci exclusion at the

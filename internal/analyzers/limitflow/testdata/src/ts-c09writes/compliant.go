@@ -1,4 +1,4 @@
-package fixture // want package:`\[ts-c09writes.pool.size ts-c09writes/config.Config.Workers\] ceiling \[ts-c09writes.pool.size\]`
+package fixture // want package:`\[ts-c09writes.cell.f ts-c09writes.plain.n ts-c09writes.pool.size ts-c09writes/config.Config.Workers\] ceiling \[ts-c09writes.cell.f ts-c09writes.pool.size\]`
 
 import "sync"
 
@@ -31,4 +31,54 @@ func belowLimitCaller(items []string) {
 
 func limit() int { // want limit:`\[\] ceiling \[\]`
 	return 8
+}
+
+// A helper's result reads a field that only a later loop makes a ceiling
+// carrier. The loop that calls the helper comes first, so the first pass
+// learns a demand on m from a result that has not settled, and the second
+// pass drops it.
+type cell struct {
+	f int
+}
+
+func outer(p *cell, m int) {
+	var wg sync.WaitGroup
+	for i := 0; i < pick(p, m); i++ {
+		wg.Go(work)
+	}
+	wg.Wait()
+}
+
+func pick(p *cell, n int) int { // want pick:`\[\] ceiling \[\]`
+	return min(p.f, n)
+}
+
+func reader(q *cell) {
+	var wg sync.WaitGroup
+	for i := 0; i < q.f; i++ {
+		wg.Go(work)
+	}
+	wg.Wait()
+}
+
+func useCell(items []string) {
+	p := &cell{f: workersMax}
+	outer(p, len(items))
+	reader(p)
+}
+
+// A positional literal asks only for a ceiling, so a field only plain loops
+// read keeps TS-S02's reading of its writes.
+type plain struct {
+	n int
+}
+
+func plainLoop(p plain) {
+	for i := 0; i < p.n; i++ {
+		_ = i
+	}
+}
+
+func plainPositional() {
+	plainLoop(plain{configured})
 }

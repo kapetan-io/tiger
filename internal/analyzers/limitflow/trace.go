@@ -435,7 +435,8 @@ func (t *tracer) assigned(parent int, v *types.Var, stmt *ast.AssignStmt) {
 		if !ok || t.s.pass.TypesInfo.ObjectOf(ident) != v {
 			continue
 		}
-		if stmt.Tok == token.ADD_ASSIGN && t.demand == ceiling {
+		plain := stmt.Tok == token.ASSIGN || stmt.Tok == token.DEFINE
+		if !plain && t.demand == ceiling {
 			t.leaf(parent, nodeUnbounded, lhs)
 			return
 		}
@@ -443,7 +444,6 @@ func (t *tracer) assigned(parent int, v *types.Var, stmt *ast.AssignStmt) {
 			t.child(parent, stmt.Rhs[i], downstream)
 			return
 		}
-		plain := stmt.Tok == token.ASSIGN || stmt.Tok == token.DEFINE
 		if !plain || len(stmt.Lhs) != len(stmt.Rhs) {
 			t.leaf(parent, nodeUnbounded, lhs)
 			return
@@ -470,7 +470,7 @@ func (t *tracer) lowersByGuard(stmt *ast.AssignStmt, v *types.Var, value ast.Exp
 		return false
 	}
 	check, ok := path[2].(*ast.IfStmt)
-	if !ok || path[1] != check.Body {
+	if !ok || path[1] != check.Body || check.Body.List[0] != ast.Stmt(stmt) {
 		return false
 	}
 	want := t.s.identity(value)
@@ -501,7 +501,7 @@ func (t *tracer) assignedValue(parent int, v *types.Var, value ast.Expr) {
 		return
 	}
 	binary, ok := ast.Unparen(value).(*ast.BinaryExpr)
-	if ok && binary.Op == token.ADD && t.demand == ceiling {
+	if ok && t.demand == ceiling {
 		t.leaf(parent, nodeUnbounded, value)
 		return
 	}

@@ -232,22 +232,29 @@ func (s *state) inGeneratedFile(decl *ast.FuncDecl) bool {
 }
 
 func (s *state) settle() {
+	s.settlePass()
+	for i := range s.carriers {
+		s.carriers[i].params = map[*types.Func]map[int]bool{}
+	}
+	s.results = map[*types.Func][]int{}
+	s.resultCeilings = map[*types.Func]ceilingResult{}
+	s.settlePass()
+}
+
+func (s *state) settlePass() {
+	s.repeat(s.resultsRound, "limitflow: results did not settle within roundsMax rounds")
+	s.repeat(s.round, "limitflow: trace did not settle within roundsMax rounds")
+}
+
+func (s *state) repeat(step func() bool, failure string) {
 	settled := false
 	for round := 0; round < roundsMax; round++ {
-		if !s.resultsRound() {
+		if !step() {
 			settled = true
 			break
 		}
 	}
-	assert.Ok(settled, "limitflow: results did not settle within roundsMax rounds")
-	settled = false
-	for round := 0; round < roundsMax; round++ {
-		if !s.round() {
-			settled = true
-			break
-		}
-	}
-	assert.Ok(settled, "limitflow: trace did not settle within roundsMax rounds")
+	assert.Ok(settled, failure)
 }
 
 func (s *state) resultsRound() bool {

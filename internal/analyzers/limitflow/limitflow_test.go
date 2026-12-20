@@ -98,11 +98,14 @@ func TestCeilingShapesCorpus(t *testing.T) {
 // a local grows, or on a helper declared after its caller.
 //
 // Goal: a loop that counts down is judged at its start value; a field's
-// positional literal, ++ and += writes are judged like a keyed write, and
-// growing a field or a local has no ceiling; a field another package wrote
-// before this package was checked has no ceiling where a loop reads it; and a
-// helper's result is known before any loop is judged, so declaration order
-// changes no finding (failure.go, compliant.go, config).
+// positional literal is judged like a keyed write for the ceiling only, so
+// TS-S02 output is unchanged; every compound write, and a write that reads
+// the field or local itself, has no ceiling; lowering n keeps its ceiling only
+// as the first statement of the if that compares it; a field another package
+// wrote before this package was checked has no ceiling where a loop reads it;
+// and a demand learned from a helper's unsettled result is dropped by a second
+// pass, so declaration order changes no finding (failure.go, compliant.go,
+// config).
 func TestCeilingWritesCorpus(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), limitflow.Analyzer,
 		"ts-c09writes/config", "ts-c09writes")

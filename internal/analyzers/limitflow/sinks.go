@@ -59,7 +59,9 @@ func (s *state) sinksIn(fn *function) []sink {
 		case *ast.CallExpr:
 			found = append(found, bothStrengths(s.argumentsOf(node))...)
 		case *ast.CompositeLit:
-			found = append(found, bothStrengths(s.literalFields(node))...)
+			written := s.literalFields(node)
+			found = append(found, bothStrengths(written.keyed)...)
+			found = append(found, written.positional...)
 		case *ast.AssignStmt:
 			found = append(found, bothStrengths(s.assignedFields(node))...)
 		case *ast.IncDecStmt:
@@ -144,12 +146,17 @@ func (s *state) callee(call *ast.CallExpr) *types.Func {
 	return fn.Origin()
 }
 
-func (s *state) literalFields(literal *ast.CompositeLit) []sink {
-	var found []sink
+type literalWrites struct {
+	keyed      []sink
+	positional []sink
+}
+
+func (s *state) literalFields(literal *ast.CompositeLit) literalWrites {
+	var found, positional []sink
 	for i, element := range literal.Elts {
 		pair, ok := element.(*ast.KeyValueExpr)
 		if !ok {
-			found = append(found, s.positionalField(literal, i, element)...)
+			positional = append(positional, s.positionalField(literal, i, element)...)
 			continue
 		}
 		key, ok := pair.Key.(*ast.Ident)
@@ -162,16 +169,24 @@ func (s *state) literalFields(literal *ast.CompositeLit) []sink {
 			})
 		}
 	}
-	return found
+	return literalWrites{keyed: found, positional: positional}
 }
 
 func (s *state) positionalField(literal *ast.CompositeLit, i int, value ast.Expr) []sink {
-	fields, ok := s.pass.TypesInfo.TypeOf(literal).Underlying().(*types.Struct)
+	typ := s.pass.TypesInfo.TypeOf(literal)
+	if typ == nil {
+		return nil
+	}
+	if pointer, ok := typ.Underlying().(*types.Pointer); ok {
+		typ = pointer.Elem()
+	}
+	fields, ok := typ.Underlying().(*types.Struct)
 	if !ok || i >= fields.NumFields() {
 		return nil
 	}
 	return []sink{{
-		kind: fieldWrite, exprs: []ast.Expr{value}, mode: downstream, field: fields.Field(i),
+		kind: fieldWrite, exprs: []ast.Expr{value}, mode: downstream,
+		field: fields.Field(i), demand: ceiling,
 	}}
 }
 
@@ -184,7 +199,7 @@ func (s *state) incrementedField(stmt *ast.IncDecStmt) []sink {
 }
 
 func (s *state) selectedField(expr ast.Expr) *types.Var {
-	selector, ok := expr.(*ast.SelectorExpr)
+	selector, ok := ast.Unparen(expr).(*ast.SelectorExpr)
 	if !ok {
 		return nil
 	}
@@ -211,11 +226,35 @@ func (s *state) assignedFields(assign *ast.AssignStmt) []sink {
 		written := sink{
 			kind: fieldWrite, exprs: []ast.Expr{assign.Rhs[i]}, mode: downstream, field: field,
 		}
-		if assign.Tok == token.ADD_ASSIGN {
+		plain := assign.Tok == token.ASSIGN || assign.Tok == token.DEFINE
+		if !plain {
+			written.grows = lhs
+		} else if s.readsItself(assign, i) {
 			written.grows = lhs
 		}
 		found = append(found, written)
 	}
+	return found
+}
+
+func (s *state) readsItself(assign *ast.AssignStmt, i int) bool {
+	value := assign.Rhs[i]
+	if call, ok := ast.Unparen(value).(*ast.CallExpr); ok {
+		if ident, isIdent := ast.Unparen(call.Fun).(*ast.Ident); isIdent {
+			if builtin, isBuiltin := s.pass.TypesInfo.Uses[ident].(*types.Builtin); isBuiltin &&
+				builtin.Name() == "min" {
+				return false
+			}
+		}
+	}
+	want := s.identity(assign.Lhs[i])
+	found := false
+	ast.Inspect(value, func(n ast.Node) bool {
+		if expr, ok := n.(ast.Expr); ok && s.identity(expr) == want {
+			found = true
+		}
+		return !found
+	})
 	return found
 }
 

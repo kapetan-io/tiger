@@ -89,3 +89,44 @@ func fromConfig(items []string) {
 	}
 	wg.Wait()
 }
+
+// Every compound write grows or may grow the field, and so does a write that
+// reads the field itself.
+func multiplied(p *pool) {
+	p.size *= 2 // want `TS-C09: this value sets how many goroutines`
+}
+
+func subtracted(p *pool, step int) { // want subtracted:`\[1\]$`
+	p.size -= step // want `TS-C09: this value sets how many goroutines`
+}
+
+func readsItself(p *pool) {
+	p.size = p.size + 1 // want `TS-C09: this value sets how many goroutines`
+}
+
+func parenthesized(p *pool, items []string) {
+	for range items {
+		(p.size)++ // want `TS-C09: this value sets how many goroutines`
+	}
+}
+
+// An element of a slice of pointers elides &pool.
+func elided() []*pool {
+	return []*pool{{configured}} // want `TS-C09: this value sets how many goroutines`
+}
+
+// Lowering keeps n's ceiling only when it is the first thing the if body
+// does, so the condition still describes the value assigned.
+func reassignedFirst(items []string) {
+	n := workersMax
+	x := 1
+	if n > x {
+		x = len(items) // want `TS-C09: this length sets how many goroutines`
+		n = x
+	}
+	var wg sync.WaitGroup
+	for range n {
+		wg.Go(work)
+	}
+	wg.Wait()
+}
