@@ -1475,8 +1475,8 @@ ceiling on the field, because its writes there were checked before this package 
 
 Lowering a count never raises it, so `n = min(n, len(jobs))` and
 `if n > len(jobs) { n = len(jobs) }` both keep the ceiling `n` already had from its caller.
-The `if` form counts only when the assignment is the first statement in the `if` body, so
-the condition still describes the value assigned.
+The `if` form counts only when the assignment is the first statement in the `if` body and
+the compared value calls no function, so the condition still describes the value assigned.
 
 A loop whose condition joins two limits with `&&` stops at the smaller. When one limit is a
 constant or is clamped in the loop's own function, the loop has a ceiling. When both limits
@@ -1489,8 +1489,12 @@ the TS-C09 message.
 
 Known gaps: a count that is a parameter of a function nothing calls is never judged, and a
 count passed through a function value or an interface method is not followed, as for TS-S02.
-A loop that counts up is judged by its limit alone, so a very negative start, such as
-`for i := -1 << 40; i < workersMax; i++`, is not caught.
+A loop that counts up is judged by its limit alone, and one that counts down to a constant
+by its start alone, so a very negative constant at the other end, such as
+`for i := -1 << 40; i < workersMax; i++`, is not caught. A field that grows by reading the
+same field of another value, as in `next.size = prev.size + 1`, is not seen as growth. A
+field written through a pointer, a multi-value assignment, a range clause or a function
+such as `fmt.Sscan` is not judged, as for TS-S02.
 A goroutine loop in a generated file is not checked, and neither are the counts its callers
 pass it, because tiger drops findings inside generated files. A loop whose count is a
 parameter can produce one finding per caller. A `//nolint` or golangci exclusion at the

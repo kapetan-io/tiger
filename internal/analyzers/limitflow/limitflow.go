@@ -44,6 +44,10 @@ const (
 
 const roundsMax = 64
 
+const passesMax = 8
+
+const _ = uint(roundsMax - passesMax)
+
 const _ = uint(1<<10 - roundsMax)
 
 type LimitParams struct{ Index, Ceiling []int }
@@ -134,6 +138,7 @@ type limitCarriers struct {
 	params    map[*types.Func]map[int]bool
 	fields    map[string]bool
 	ownFields map[string]bool
+	assumed   map[string]bool
 }
 
 type ceilingResult struct {
@@ -164,7 +169,7 @@ func run(pass *analysis.Pass) (any, error) {
 	for i := range flow.carriers {
 		flow.carriers[i] = limitCarriers{
 			params: map[*types.Func]map[int]bool{},
-			fields: map[string]bool{}, ownFields: map[string]bool{},
+			fields: map[string]bool{}, ownFields: map[string]bool{}, assumed: map[string]bool{},
 		}
 	}
 	for _, fact := range pass.AllPackageFacts() {
@@ -233,12 +238,42 @@ func (s *state) inGeneratedFile(decl *ast.FuncDecl) bool {
 
 func (s *state) settle() {
 	s.settlePass()
+	for range passesMax {
+		if !s.retrace() {
+			return
+		}
+	}
+}
+
+func (s *state) carries(demand strength, mode reach, key string) bool {
+	known := s.carriers[demand]
+	if known.fields[key] {
+		return true
+	}
+	return mode != atHeader && known.assumed[key]
+}
+
+func (s *state) retrace() bool {
+	changed := false
 	for i := range s.carriers {
-		s.carriers[i].params = map[*types.Func]map[int]bool{}
+		changed = changed || !maps.Equal(s.carriers[i].ownFields, s.carriers[i].assumed)
+	}
+	if !changed {
+		return false
+	}
+	for i := range s.carriers {
+		known := &s.carriers[i]
+		known.assumed = known.ownFields
+		for key := range known.ownFields {
+			delete(known.fields, key)
+		}
+		known.ownFields = map[string]bool{}
+		known.params = map[*types.Func]map[int]bool{}
 	}
 	s.results = map[*types.Func][]int{}
 	s.resultCeilings = map[*types.Func]ceilingResult{}
 	s.settlePass()
+	return true
 }
 
 func (s *state) settlePass() {

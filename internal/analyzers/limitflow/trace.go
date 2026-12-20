@@ -299,7 +299,7 @@ func (t *tracer) nonNegative(expr ast.Expr) bool {
 		return true
 	}
 	call, ok := ast.Unparen(expr).(*ast.CallExpr)
-	return ok && (t.isBuiltin(call, "len") || t.isBuiltin(call, "cap"))
+	return ok && (t.s.isBuiltin(call, "len") || t.s.isBuiltin(call, "cap"))
 }
 
 func (t *tracer) unary(current task, expr *ast.UnaryExpr) {
@@ -327,7 +327,7 @@ func (t *tracer) selector(current task, expr *ast.SelectorExpr) {
 		t.set(current.index, nodeUnbounded, expr)
 		return
 	}
-	if key != "" && t.s.carriers[t.demand].fields[key] {
+	if key != "" && t.s.carries(t.demand, current.mode, key) {
 		t.set(current.index, nodeBounded, expr)
 		return
 	}
@@ -473,6 +473,9 @@ func (t *tracer) lowersByGuard(stmt *ast.AssignStmt, v *types.Var, value ast.Exp
 	if !ok || path[1] != check.Body || check.Body.List[0] != ast.Stmt(stmt) {
 		return false
 	}
+	if t.s.callsFunction(value) {
+		return false
+	}
 	want := t.s.identity(value)
 	for _, conjunct := range condition.Conjuncts(check.Cond) {
 		binary, ok := ast.Unparen(conjunct).(*ast.BinaryExpr)
@@ -517,7 +520,7 @@ func (t *tracer) clampsItself(value ast.Expr) bool {
 	if !ok {
 		return false
 	}
-	if !t.isBuiltin(call, "min") {
+	if !t.s.isBuiltin(call, "min") {
 		return false
 	}
 	for _, arg := range call.Args {
@@ -530,7 +533,7 @@ func (t *tracer) clampsItself(value ast.Expr) bool {
 
 func (t *tracer) lowersItself(value ast.Expr, v *types.Var) bool {
 	call, ok := ast.Unparen(value).(*ast.CallExpr)
-	if !ok || t.demand != ceiling || !t.isBuiltin(call, "min") {
+	if !ok || t.demand != ceiling || !t.s.isBuiltin(call, "min") {
 		return false
 	}
 	for _, arg := range call.Args {
@@ -662,7 +665,7 @@ func (t *tracer) joinAny(children []int) traceResult {
 		if !found.bounded() {
 			continue
 		}
-		if best == nil || len(found.params) < len(best.params) {
+		if best == nil || len(found.params)+len(found.fields) < len(best.params)+len(best.fields) {
 			best = &found
 		}
 	}

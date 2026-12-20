@@ -82,3 +82,35 @@ func plainLoop(p plain) {
 func plainPositional() {
 	plainLoop(plain{configured})
 }
+
+// A min that takes the field itself never raises it.
+func minLowers(p *pool, items []string) {
+	p.size = min(p.size, p.size+len(items))
+}
+
+// The count is at most first(c), so other.f needs no ceiling, whichever
+// operand comes first and wherever the loop that makes cell.f a carrier is
+// declared.
+type other struct {
+	f int
+}
+
+func loopFirst(c *cell, p *other) {
+	var wg sync.WaitGroup
+	for i := 0; i < min(p.f, first(c)); i++ {
+		wg.Go(work)
+	}
+	wg.Wait()
+}
+
+func first(c *cell) int { // want first:`\[\] ceiling \[\]`
+	return c.f
+}
+
+func setupOther(items []string) {
+	c := &cell{f: workersMax}
+	p := &other{}
+	p.f = len(items)
+	loopFirst(c, p)
+	reader(c)
+}

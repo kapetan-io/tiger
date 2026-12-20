@@ -130,3 +130,28 @@ func reassignedFirst(items []string) {
 	}
 	wg.Wait()
 }
+
+// A min that does not take the field itself can still raise it.
+func minGrows(p *pool, items []string) {
+	p.size = min(p.size+1, len(items)) // want `TS-C09: this value sets how many goroutines`
+}
+
+// A guard that calls a function may compare one value and assign another.
+func guardCalls(n int) { // want guardCalls:`\[0\] ceiling \[0\]`
+	if n > next() {
+		n = next() // want `TS-C09: this value sets how many goroutines`
+	}
+	var wg sync.WaitGroup
+	for range n {
+		wg.Go(work)
+	}
+	wg.Wait()
+}
+
+func callGuard() {
+	guardCalls(workersMax)
+}
+
+func next() int {
+	return configured
+}

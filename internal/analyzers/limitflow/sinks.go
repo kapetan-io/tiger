@@ -239,15 +239,14 @@ func (s *state) assignedFields(assign *ast.AssignStmt) []sink {
 
 func (s *state) readsItself(assign *ast.AssignStmt, i int) bool {
 	value := assign.Rhs[i]
-	if call, ok := ast.Unparen(value).(*ast.CallExpr); ok {
-		if ident, isIdent := ast.Unparen(call.Fun).(*ast.Ident); isIdent {
-			if builtin, isBuiltin := s.pass.TypesInfo.Uses[ident].(*types.Builtin); isBuiltin &&
-				builtin.Name() == "min" {
+	want := s.identity(assign.Lhs[i])
+	if call, ok := ast.Unparen(value).(*ast.CallExpr); ok && s.isBuiltin(call, "min") {
+		for _, arg := range call.Args {
+			if s.identity(arg) == want {
 				return false
 			}
 		}
 	}
-	want := s.identity(assign.Lhs[i])
 	found := false
 	ast.Inspect(value, func(n ast.Node) bool {
 		if expr, ok := n.(ast.Expr); ok && s.identity(expr) == want {
