@@ -38,7 +38,7 @@ func StartMethod(fn *types.Func) bool {
 	return startMethods[fn.Name()]
 }
 
-func Holds(info *types.Info, root ast.Node) bool {
+func StartsWithin(info *types.Info, root ast.Node) bool {
 	found := false
 	ast.Inspect(root, func(n ast.Node) bool {
 		switch node := n.(type) {

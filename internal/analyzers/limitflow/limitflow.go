@@ -1,7 +1,8 @@
-// Package limitflow enforces the limit half of TS-S02, every loop limit has an
-// upper bound where it enters the program, and the count half of TS-C09: a
-// loop that starts goroutines counts to a ceiling, a constant or a value
-// clamped against a declared maximum, where the count enters the program.
+// Package limitflow traces a loop's limit back to where it enters the
+// program, through parameters, struct fields and function results, and
+// enforces two rules there. For TS-S02, every loop limit has an upper bound.
+// For TS-C09, the count of a loop that starts goroutines has a ceiling: a
+// constant, or a value clamped against a constant maximum.
 package limitflow
 
 import (
@@ -75,9 +76,9 @@ func (f *BoundedResult) String() string {
 type Shortfall int
 
 const (
-	HasCeiling Shortfall = iota
+	NoCeiling Shortfall = iota
 	IsLength
-	NoCeiling
+	HasCeiling
 )
 
 func (s Shortfall) String() string {
@@ -129,7 +130,7 @@ const (
 	strengths
 )
 
-type demand struct {
+type limitCarriers struct {
 	params    map[*types.Func]map[int]bool
 	fields    map[string]bool
 	ownFields map[string]bool
@@ -141,13 +142,14 @@ type ceilingResult struct {
 }
 
 type state struct {
-	pass     *analysis.Pass
-	funcs    []*function
-	demands  [strengths]demand
-	sizes    types.Sizes
-	results  map[*types.Func][]int
-	ceilings map[*types.Func]ceilingResult
-	sinks    map[*function][]sink
+	pass           *analysis.Pass
+	funcs          []*function
+	carriers       [strengths]limitCarriers
+	sizes          types.Sizes
+	results        map[*types.Func][]int
+	resultCeilings map[*types.Func]ceilingResult
+	sinks          map[*function][]sink
+	imported       map[string]bool
 }
 
 func run(pass *analysis.Pass) (any, error) {
@@ -156,10 +158,11 @@ func run(pass *analysis.Pass) (any, error) {
 	}
 	flow := &state{
 		pass: pass, results: map[*types.Func][]int{},
-		ceilings: map[*types.Func]ceilingResult{}, sinks: map[*function][]sink{},
+		resultCeilings: map[*types.Func]ceilingResult{}, sinks: map[*function][]sink{},
+		imported: map[string]bool{},
 	}
-	for i := range flow.demands {
-		flow.demands[i] = demand{
+	for i := range flow.carriers {
+		flow.carriers[i] = limitCarriers{
 			params: map[*types.Func]map[int]bool{},
 			fields: map[string]bool{}, ownFields: map[string]bool{},
 		}
@@ -167,10 +170,11 @@ func run(pass *analysis.Pass) (any, error) {
 	for _, fact := range pass.AllPackageFacts() {
 		if fields, ok := fact.Fact.(*LimitFields); ok {
 			for _, key := range fields.Keys {
-				flow.demands[bound].fields[key] = true
+				flow.carriers[bound].fields[key] = true
 			}
 			for _, key := range fields.Ceiling {
-				flow.demands[ceiling].fields[key] = true
+				flow.carriers[ceiling].fields[key] = true
+				flow.imported[key] = true
 			}
 		}
 	}
@@ -230,12 +234,28 @@ func (s *state) inGeneratedFile(decl *ast.FuncDecl) bool {
 func (s *state) settle() {
 	settled := false
 	for round := 0; round < roundsMax; round++ {
+		if !s.resultsRound() {
+			settled = true
+			break
+		}
+	}
+	assert.Ok(settled, "limitflow: results did not settle within roundsMax rounds")
+	settled = false
+	for round := 0; round < roundsMax; round++ {
 		if !s.round() {
 			settled = true
 			break
 		}
 	}
 	assert.Ok(settled, "limitflow: trace did not settle within roundsMax rounds")
+}
+
+func (s *state) resultsRound() bool {
+	grew := false
+	for _, fn := range s.funcs {
+		grew = s.learnResult(fn) || grew
+	}
+	return grew
 }
 
 func (s *state) round() bool {
@@ -246,7 +266,7 @@ func (s *state) round() bool {
 			if !s.active(candidate) {
 				continue
 			}
-			result := s.trace(fn, candidate.demand, candidate.mode, candidate.exprs...)
+			result := s.judge(fn, candidate)
 			grew = s.learn(fn, &result, candidate.demand) || grew
 		}
 		grew = s.learnResult(fn) || grew
@@ -254,8 +274,18 @@ func (s *state) round() bool {
 	return grew
 }
 
+func (s *state) judge(fn *function, candidate *sink) traceResult {
+	if candidate.grows != nil && candidate.demand == ceiling {
+		return traceResult{bad: []ast.Expr{candidate.grows}}
+	}
+	if len(candidate.exprs) == 0 {
+		return traceResult{}
+	}
+	return s.trace(fn, candidate.demand, candidate.mode, candidate.exprs...)
+}
+
 func (s *state) learn(fn *function, result *traceResult, demanded strength) bool {
-	known := &s.demands[demanded]
+	known := &s.carriers[demanded]
 	grew := false
 	for _, index := range result.params {
 		if known.params[fn.obj] == nil {
@@ -302,16 +332,15 @@ func (s *state) learnResult(fn *function) bool {
 	if !bounded {
 		return false
 	}
-	ceilingDepends, _ := s.resultDepends(fn, returned, ceiling)
-	found := ceilingResult{depends: ceilingDepends, shortfall: s.shortfall(fn, returned)}
+	found := s.resultCeiling(fn, returned)
 	previous, known := s.results[fn.obj]
 	if known && slices.Equal(previous, depends) &&
-		slices.Equal(s.ceilings[fn.obj].depends, found.depends) &&
-		s.ceilings[fn.obj].shortfall == found.shortfall {
+		slices.Equal(s.resultCeilings[fn.obj].depends, found.depends) &&
+		s.resultCeilings[fn.obj].shortfall == found.shortfall {
 		return false
 	}
 	s.results[fn.obj] = depends
-	s.ceilings[fn.obj] = found
+	s.resultCeilings[fn.obj] = found
 	return true
 }
 
@@ -328,17 +357,23 @@ func (s *state) resultDepends(fn *function, returned []ast.Expr, demanded streng
 	return slices.Compact(depends), true
 }
 
-func (s *state) shortfall(fn *function, returned []ast.Expr) Shortfall {
-	found := HasCeiling
+func (s *state) resultCeiling(fn *function, returned []ast.Expr) ceilingResult {
+	found := ceilingResult{shortfall: HasCeiling}
 	for _, value := range returned {
 		result := s.trace(fn, ceiling, downstream, value)
 		if len(result.bad) > 0 || len(result.huge) > 0 {
-			return NoCeiling
+			return ceilingResult{shortfall: NoCeiling}
 		}
 		if len(result.lengths) > 0 {
-			found = IsLength
+			found.shortfall = IsLength
 		}
+		found.depends = append(found.depends, result.params...)
 	}
+	if found.shortfall != HasCeiling {
+		return ceilingResult{shortfall: found.shortfall}
+	}
+	sort.Ints(found.depends)
+	found.depends = slices.Compact(found.depends)
 	return found
 }
 
@@ -363,7 +398,7 @@ func (s *state) report() {
 				if candidate.demand != demanded || !s.active(candidate) {
 					continue
 				}
-				result := s.trace(fn, candidate.demand, candidate.mode, candidate.exprs...)
+				result := s.judge(fn, candidate)
 				s.sayAll(reported, &result, demanded)
 			}
 		}
@@ -409,7 +444,7 @@ func (s *state) say(reported map[token.Pos]bool, expr ast.Expr, found finding) {
 }
 
 func (s *state) export() {
-	bounds, ceilings := &s.demands[bound], &s.demands[ceiling]
+	bounds, ceilings := &s.carriers[bound], &s.carriers[ceiling]
 	for _, fn := range s.funcs {
 		_, hasBound := bounds.params[fn.obj]
 		_, hasCeiling := ceilings.params[fn.obj]
@@ -420,7 +455,7 @@ func (s *state) export() {
 			})
 		}
 		if depends, ok := s.results[fn.obj]; ok {
-			found := s.ceilings[fn.obj]
+			found := s.resultCeilings[fn.obj]
 			s.pass.ExportObjectFact(fn.obj, &BoundedResult{
 				DependsOn: depends, Ceiling: found.depends, Shortfall: found.shortfall,
 			})
@@ -435,7 +470,7 @@ func (s *state) export() {
 }
 
 func (s *state) limitParamsOf(fn *types.Func, demanded strength) []int {
-	if known, ok := s.demands[demanded].params[fn]; ok {
+	if known, ok := s.carriers[demanded].params[fn]; ok {
 		return slices.Sorted(maps.Keys(known))
 	}
 	var imported LimitParams
@@ -460,7 +495,7 @@ func (s *state) resultOf(fn *types.Func) ([]int, bool) {
 }
 
 func (s *state) ceilingOf(fn *types.Func) (ceilingResult, bool) {
-	if found, ok := s.ceilings[fn]; ok {
+	if found, ok := s.resultCeilings[fn]; ok {
 		return found, true
 	}
 	var imported BoundedResult

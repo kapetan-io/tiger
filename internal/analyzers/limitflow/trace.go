@@ -8,7 +8,10 @@ import (
 	"math/big"
 	"slices"
 
+	"golang.org/x/tools/go/ast/astutil"
+
 	"github.com/kapetan-io/tiger/assert"
+	"github.com/kapetan-io/tiger/internal/analyzers/internal/condition"
 	"github.com/kapetan-io/tiger/internal/analyzers/internal/intrange"
 	"github.com/kapetan-io/tiger/internal/analyzers/internal/mutation"
 	"github.com/kapetan-io/tiger/internal/worklist"
@@ -94,7 +97,7 @@ func (s *state) trace(fn *function, demand strength, mode reach, roots ...ast.Ex
 	return t.evaluate(roots[0])
 }
 
-func (t *tracer) short(kind nodeKind) nodeKind {
+func (t *tracer) boundOnly(kind nodeKind) nodeKind {
 	if t.demand == ceiling {
 		return kind
 	}
@@ -229,7 +232,7 @@ func (t *tracer) ceilingCall(current task, call *ast.CallExpr, callee *types.Fun
 func (t *tracer) builtin(current task, call *ast.CallExpr, name string) {
 	switch name {
 	case "len", "cap":
-		t.set(current.index, t.short(nodeLength), call)
+		t.set(current.index, t.boundOnly(nodeLength), call)
 	case "min":
 		t.nodes[current.index].kind = nodeAny
 		for _, arg := range call.Args {
@@ -320,12 +323,16 @@ func (t *tracer) selector(current task, expr *ast.SelectorExpr) {
 		return
 	}
 	key := t.s.fieldKey(field)
-	if key != "" && t.s.demands[t.demand].fields[key] {
+	if t.demand == ceiling && current.mode == atHeader && t.writtenUpstream(field, key) {
+		t.set(current.index, nodeUnbounded, expr)
+		return
+	}
+	if key != "" && t.s.carriers[t.demand].fields[key] {
 		t.set(current.index, nodeBounded, expr)
 		return
 	}
 	if current.mode == atHeader && key == "" {
-		t.set(current.index, t.short(nodeUnbounded), expr)
+		t.set(current.index, t.boundOnly(nodeUnbounded), expr)
 		return
 	}
 	if current.mode == atHeader {
@@ -334,6 +341,13 @@ func (t *tracer) selector(current task, expr *ast.SelectorExpr) {
 		return
 	}
 	t.set(current.index, nodeUnbounded, expr)
+}
+
+func (t *tracer) writtenUpstream(field *types.Var, key string) bool {
+	if field.Pkg() == nil || field.Pkg() == t.s.pass.Pkg {
+		return false
+	}
+	return key == "" || !t.s.imported[key]
 }
 
 func (t *tracer) ident(current task, ident *ast.Ident) {
@@ -390,7 +404,7 @@ func (t *tracer) local(current task, v *types.Var, use *ast.Ident) {
 	if len(writes) == 0 {
 		kind := nodeUnbounded
 		if t.fn.literalParams[v] {
-			kind = t.short(nodeUnbounded)
+			kind = t.boundOnly(nodeUnbounded)
 		}
 		t.set(current.index, kind, use)
 		return
@@ -409,7 +423,7 @@ func (t *tracer) written(parent int, v *types.Var, write mutation.Write, use *as
 	case *ast.RangeStmt:
 		t.ranged(parent, v, stmt)
 	case *ast.IncDecStmt:
-		t.leaf(parent, t.short(nodeUnbounded), stmt.X)
+		t.leaf(parent, t.boundOnly(nodeUnbounded), stmt.X)
 	default:
 		t.leaf(parent, nodeUnbounded, use)
 	}
@@ -421,6 +435,10 @@ func (t *tracer) assigned(parent int, v *types.Var, stmt *ast.AssignStmt) {
 		if !ok || t.s.pass.TypesInfo.ObjectOf(ident) != v {
 			continue
 		}
+		if stmt.Tok == token.ADD_ASSIGN && t.demand == ceiling {
+			t.leaf(parent, nodeUnbounded, lhs)
+			return
+		}
 		if stmt.Tok == token.ADD_ASSIGN || stmt.Tok == token.SUB_ASSIGN {
 			t.child(parent, stmt.Rhs[i], downstream)
 			return
@@ -430,9 +448,47 @@ func (t *tracer) assigned(parent int, v *types.Var, stmt *ast.AssignStmt) {
 			t.leaf(parent, nodeUnbounded, lhs)
 			return
 		}
+		if t.lowersByGuard(stmt, v, stmt.Rhs[i]) {
+			t.leaf(parent, nodeBounded, stmt.Rhs[i])
+			return
+		}
 		t.assignedValue(parent, v, stmt.Rhs[i])
 		return
 	}
+}
+
+func (t *tracer) lowersByGuard(stmt *ast.AssignStmt, v *types.Var, value ast.Expr) bool {
+	if t.demand != ceiling {
+		return false
+	}
+	file := t.s.fileOf(stmt.Pos())
+	if file == nil {
+		return false
+	}
+	path, _ := astutil.PathEnclosingInterval(file, stmt.Pos(), stmt.End())
+	if len(path) < 3 {
+		return false
+	}
+	check, ok := path[2].(*ast.IfStmt)
+	if !ok || path[1] != check.Body {
+		return false
+	}
+	want := t.s.identity(value)
+	for _, conjunct := range condition.Conjuncts(check.Cond) {
+		binary, ok := ast.Unparen(conjunct).(*ast.BinaryExpr)
+		if !ok {
+			continue
+		}
+		switch {
+		case (binary.Op == token.GTR || binary.Op == token.GEQ) &&
+			t.fn.scope.IsVar(binary.X, v) && t.s.identity(binary.Y) == want:
+			return true
+		case (binary.Op == token.LSS || binary.Op == token.LEQ) &&
+			t.fn.scope.IsVar(binary.Y, v) && t.s.identity(binary.X) == want:
+			return true
+		}
+	}
+	return false
 }
 
 func (t *tracer) assignedValue(parent int, v *types.Var, value ast.Expr) {
@@ -445,6 +501,10 @@ func (t *tracer) assignedValue(parent int, v *types.Var, value ast.Expr) {
 		return
 	}
 	binary, ok := ast.Unparen(value).(*ast.BinaryExpr)
+	if ok && binary.Op == token.ADD && t.demand == ceiling {
+		t.leaf(parent, nodeUnbounded, value)
+		return
+	}
 	if ok && addsOrSubtracts[binary.Op] && t.fn.scope.IsVar(binary.X, v) {
 		t.child(parent, binary.Y, downstream)
 		return
@@ -508,13 +568,13 @@ func (t *tracer) ranged(parent int, v *types.Var, stmt *ast.RangeStmt) {
 	}
 	switch under := t.s.pass.TypesInfo.TypeOf(stmt.X).Underlying().(type) {
 	case *types.Slice, *types.Array:
-		t.leaf(parent, t.short(nodeLength), key)
+		t.leaf(parent, t.boundOnly(nodeLength), key)
 	case *types.Basic:
 		if under.Info()&types.IsInteger != 0 {
 			t.child(parent, stmt.X, downstream)
 			return
 		}
-		t.leaf(parent, t.short(nodeLength), key)
+		t.leaf(parent, t.boundOnly(nodeLength), key)
 	default:
 		t.leaf(parent, nodeUnbounded, key)
 	}

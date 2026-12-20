@@ -1366,7 +1366,7 @@ func Notify(entries []string) {
 ```
 
 A loop that starts goroutines is accepted when it counts to a number with a ceiling: a
-constant, or a value clamped against a declared maximum, by `min(n, workersMax)` or by an
+constant, or a value clamped against a constant maximum, by `min(n, workersMax)` or by an
 `if n > workersMax` that returns, breaks or panics. The count is followed the way TS-S02
 follows a loop limit, through parameters, struct fields and function results, and judged
 where it enters the program. A clamp in a caller, in another package or at a struct field's
@@ -1376,15 +1376,24 @@ write counts, so `Start(min(cfg.Workers, workersMax))` passes when `Start(n int)
 
 A loop is read as counted when it is a range over an integer (`for range n`) or a `for`
 loop whose condition compares a counter with a limit, whose post statement steps the counter
-by a constant, and whose body neither writes the counter nor lets it escape, as in
-`for i := 0; i < n; i++`. A package variable in such a condition is not read as a limit,
-because the loop could see it change; copy it to a local first. Any other loop is a loop with
-no count and fires at the start. Every loop around the start needs a count, so a capped loop
-inside a loop over items still fires. A loop outside a function declaration, such as one in
-a package-level function literal, always fires at the start.
+by a constant, and whose body neither writes the counter nor lets it escape. Its count is the
+limit when the counter starts at a constant and counts up, as in `for i := 0; i < n; i++`,
+and the start when it counts down to a constant, as in `for i := n; i > 0; i--`. A loop that
+counts up from a variable, or down to one, has no count. A package variable in the
+condition is not read as a limit, because the loop could see it change; copy it to a local
+first. Any other loop is a loop with no count and fires at the start.
+
+Every loop around the start needs a count, so a capped loop inside a loop over items still
+fires at the start. An outer counted loop is still judged for its ceiling, so
+`for range configured { for _, item := range items { wg.Go(...) } }` prints two TS-C09
+findings, and fixing the count does not clear the per-item one. A loop outside a function
+declaration, such as one in a package-level function literal, always fires at the start,
+even when it counts to a constant, because the count is traced only in function
+declarations; move the loop into a named function.
 
 An accepted loop is still held to the other goroutine rules: a `go` statement in it is
-TS-C02's goroutine nobody owns, and a group with no `Wait` is TS-C02 too.
+TS-C02's goroutine nobody owns, a group with no `Wait` is TS-C02 too, and the package needs
+the leak check TS-C03 asks for.
 
 A group with `SetLimit` in a loop over items is still reported, because the limit caps how
 many goroutines run at once but not how many the loop starts. The rule does not read
@@ -1405,11 +1414,11 @@ is still TS-C02.
 **Severity:** blocking — a finding fails the run.
 
 The count of a loop that starts goroutines must have a ceiling: a constant, or a value
-clamped against a declared maximum. The finding lands on the expression where the count
+clamped against a constant maximum. The finding lands on the expression where the count
 enters the program, which is the line to change: the loop header for a package variable or a
 call, the argument for a parameter, the written value for a struct field.
 
-*(Amended 2026-12-19: new with the accepted counted loop.)*
+*(Added 2026-12-19.)*
 
 Code that fires it, a count with no upper limit:
 
@@ -1457,18 +1466,31 @@ func Run(cfg Config) {
 ```
 
 A call the trace cannot see into, such as `runtime.NumCPU()`, a function literal's
-parameter and a count built by `n++` have no ceiling either; clamp each the same way. A
-loop whose condition joins two limits with `&&` stops at the smaller, so one limit with a
-ceiling is enough. `n = min(n, len(jobs))` never raises `n`, so it keeps the ceiling the
-caller gave `n`. A constant at least half its type's maximum keeps TS-S02's "too large"
-finding and gets no line here. A value that fails both this rule and TS-S02 is reported once,
-on this line.
+parameter, and a count grown by `n++`, `n += x` or `n = n + x` have no ceiling either; clamp
+each the same way. A struct field counts as written wherever a keyed or positional literal,
+an assignment, `++` or `+=` writes it. A loop that reads a field of a struct from another
+package is judged at the read, unless that package's own goroutine loops already ask for a
+ceiling on the field, because its writes there were checked before this package was.
+
+Lowering a count never raises it, so `n = min(n, len(jobs))` and
+`if n > len(jobs) { n = len(jobs) }` both keep the ceiling `n` already had from its caller.
+
+A loop whose condition joins two limits with `&&` stops at the smaller. When one limit is a
+constant or is clamped in the loop's own function, the loop has a ceiling. When both limits
+are parameters, callers must give a ceiling to the one with fewer parameters behind it, the
+first on a tie, and a ceiling on the other limit alone still fires.
+
+A constant at least half its type's maximum is reported only by TS-S02, as too large, and
+TS-C09 adds no finding. A value that fails both this rule and TS-S02 is reported once, with
+the TS-C09 message.
 
 Known gaps: a count that is a parameter of a function nothing calls is never judged, and a
 count passed through a function value or an interface method is not followed, as for TS-S02.
-A goroutine loop in a generated file asks nothing of its callers. One finding at a loop can
-become one per caller, and a golangci exclusion or `//nolint` written for TS-C09 at a
-goroutine start does not cover a finding that now sits at a caller.
+A goroutine loop in a generated file is not checked, and neither are the counts its callers
+pass it, because tiger drops findings inside generated files. A loop whose count is a
+parameter can produce one finding per caller. A `//nolint` or golangci exclusion at the
+goroutine start does not cover these, because they sit where the count enters, often in a
+caller.
 
 <!-- rule: TS-C12 -->
 ### TS-C12 — channel types are declared in one file per package

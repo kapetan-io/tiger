@@ -931,13 +931,13 @@ Enforce. `nogoroutine` (custom) structurally, for a goroutine start (a `go` stat
 `sync.WaitGroup.Go`, `errgroup.Group.Go` or `TryGo` call) inside a loop, and `limitflow` (custom)
 for the count; the design is `review`. A loop over items (a slice, map, channel, string or
 iterator) or a loop with no count is a finding at the start, and so is a loop outside a function
-declaration. A loop that counts to a limit (a counted `for` loop or a range over an integer) is
-accepted when the count has a ceiling: a constant, or a value clamped against a declared maximum
-by `min` or by an `if` that rejects it. The count is traced the way TS-S02 traces a loop limit,
+declaration. A loop that counts to a limit (a range over an integer, or a counted `for` loop that counts up
+from a constant or down to one) is accepted when the count has a ceiling: a constant, or a value
+clamped against a constant maximum by `min` or by an `if` that rejects it. The count is traced the way TS-S02 traces a loop limit,
 through parameters, struct fields and function results, and judged where it enters the program,
 so a clamp in a caller, in another package or at a struct field's write counts. A length is never
 a ceiling, and neither is a call the trace cannot see into, a function literal's parameter, a
-slice's range key or a count built by `n++`. Every loop around the start needs a count. An
+slice's range key or a count grown by `n++` or `n += x`. Every loop around the start needs a count. An
 accepted start is still held to `TS-C02` and `TS-C03`. A value that fails both this rule and
 TS-S02 (limit) is reported once, under this rule. `SetLimit` is not read. `_test.go` files are not
 checked: a concurrency test fans out on purpose, and a single-worker queue would defeat it.
@@ -1882,7 +1882,7 @@ changes what it checks), or **not built**.
 | `paradigm` | TS-C13 | `types`, mutex fields versus channel fields per package | not built |
 | `chandecl` | TS-C12 | AST, channel type declarations per package | built |
 | `selectctx` | TS-C05 | AST, every blocking select needs a `default` or a stop case: `ctx.Done()` on a context that is not `Background` or `TODO`, or a channel the package closes or sends on | built |
-| `nogoroutine` | TS-C02, C03, C09 | AST, only `errgroup.Group.Go` and `sync.WaitGroup.Go` start goroutines, with `Wait` reached; a goleak harness in `TestMain` where goroutines start; TS-C09 for a goroutine start in a loop with no count, a counted loop's ceiling left to `limitflow`; `_test.go` files skipped for TS-C09 | built |
+| `nogoroutine` | TS-C02, C03, C09 | AST, only `errgroup.Group.Go` and `sync.WaitGroup.Go` start goroutines, with `Wait` reached; a goleak harness in `TestMain` where goroutines start; TS-C09 for a goroutine start in a loop over items or with no count, or outside a function declaration, a counted loop's ceiling left to `limitflow`; `_test.go` files skipped for TS-C09 | built |
 | `queuebound` | TS-C04 | AST, slice-backed queues with unbounded append | not built |
 | `ioinloop` | TS-M10 | `types`, IO calls inside loop bodies | built |
 | `poolzero` | TS-M05 | `buildssa`, the `sync.Pool.Put` argument must be zeroed with `*b = T{}` | built |

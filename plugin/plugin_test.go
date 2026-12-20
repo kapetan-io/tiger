@@ -380,14 +380,15 @@ func TestPluginPointersMatchTheRegistryWithinTheCap(t *testing.T) {
 	assert.Equal(t, " — see `tiger pattern --rule TS-S02`", rules.Pointer("TS-S02"))
 }
 
-// TestPluginRunsGoroutineCountOnce covers TS-C09 under golangci-lint, where
-// nogoroutine judges the loops around a goroutine start and limitflow judges
-// a counted loop's ceiling.
+// TestPluginGoroutineAnalyzersValidateAndReportOnce covers TS-C09 under
+// golangci-lint, where nogoroutine judges the loops around a goroutine start
+// and limitflow judges a counted loop's ceiling.
 //
-// Goal: analysis.Validate accepts the analyzers the plugin hands
-// golangci-lint, so the two analyzers share no Fact type through a Requires
-// edge, and each TS-C09 finding in both corpora prints once at its position.
-func TestPluginRunsGoroutineCountOnce(t *testing.T) {
+// Goal: the plugin's analyzer set passes analysis.Validate with nogoroutine
+// and limitflow as separate analyzers, neither requiring the other, and the
+// plugin's copy of each reports every TS-C09 finding in its own corpus once,
+// under both TS-C09 categories.
+func TestPluginGoroutineAnalyzersValidateAndReportOnce(t *testing.T) {
 	build, err := register.GetPlugin("tiger")
 	require.NoError(t, err)
 	built, err := build(nil)

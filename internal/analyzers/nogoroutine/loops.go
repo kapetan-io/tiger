@@ -37,7 +37,7 @@ func (l *loops) uncounted(ancestors []ast.Node) ast.Stmt {
 		if !isLoop || !loopStmt(loop) {
 			continue
 		}
-		if !inDecl || len(counter.Limits(scope, loop)) == 0 {
+		if !inDecl || len(counter.Count(scope, loop)) == 0 {
 			return loop
 		}
 	}

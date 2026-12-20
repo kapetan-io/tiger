@@ -2,6 +2,7 @@ package limitflow
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 	"slices"
 
@@ -33,6 +34,7 @@ type sink struct {
 	callee *types.Func
 	index  int
 	field  *types.Var
+	grows  ast.Expr
 }
 
 func (s *state) active(candidate *sink) bool {
@@ -41,7 +43,7 @@ func (s *state) active(candidate *sink) bool {
 	}
 	if candidate.kind == fieldWrite {
 		key := s.fieldKey(candidate.field)
-		return key != "" && s.demands[candidate.demand].fields[key]
+		return key != "" && s.carriers[candidate.demand].fields[key]
 	}
 	return true
 }
@@ -60,6 +62,8 @@ func (s *state) sinksIn(fn *function) []sink {
 			found = append(found, bothStrengths(s.literalFields(node))...)
 		case *ast.AssignStmt:
 			found = append(found, bothStrengths(s.assignedFields(node))...)
+		case *ast.IncDecStmt:
+			found = append(found, bothStrengths(s.incrementedField(node))...)
 		}
 		return true
 	})
@@ -67,14 +71,16 @@ func (s *state) sinksIn(fn *function) []sink {
 }
 
 func (s *state) limitsOf(fn *function, loop ast.Stmt) []sink {
-	limits := counter.Limits(fn.scope, loop)
 	var found []sink
-	for _, limit := range limits {
+	for _, limit := range counter.Limits(fn.scope, loop) {
 		found = append(found, sink{kind: loopLimit, exprs: []ast.Expr{limit}, mode: atHeader})
 	}
-	if len(limits) > 0 && !fn.generated && goroutine.Holds(s.pass.TypesInfo, loop) {
+	if fn.generated || !goroutine.StartsWithin(s.pass.TypesInfo, loop) {
+		return found
+	}
+	if counts := counter.Count(fn.scope, loop); len(counts) > 0 {
 		found = append(found, sink{
-			kind: loopLimit, exprs: limits, mode: atHeader, demand: ceiling,
+			kind: loopLimit, exprs: counts, mode: atHeader, demand: ceiling,
 		})
 	}
 	return found
@@ -140,9 +146,10 @@ func (s *state) callee(call *ast.CallExpr) *types.Func {
 
 func (s *state) literalFields(literal *ast.CompositeLit) []sink {
 	var found []sink
-	for _, element := range literal.Elts {
+	for i, element := range literal.Elts {
 		pair, ok := element.(*ast.KeyValueExpr)
 		if !ok {
+			found = append(found, s.positionalField(literal, i, element)...)
 			continue
 		}
 		key, ok := pair.Key.(*ast.Ident)
@@ -158,25 +165,56 @@ func (s *state) literalFields(literal *ast.CompositeLit) []sink {
 	return found
 }
 
+func (s *state) positionalField(literal *ast.CompositeLit, i int, value ast.Expr) []sink {
+	fields, ok := s.pass.TypesInfo.TypeOf(literal).Underlying().(*types.Struct)
+	if !ok || i >= fields.NumFields() {
+		return nil
+	}
+	return []sink{{
+		kind: fieldWrite, exprs: []ast.Expr{value}, mode: downstream, field: fields.Field(i),
+	}}
+}
+
+func (s *state) incrementedField(stmt *ast.IncDecStmt) []sink {
+	field := s.selectedField(stmt.X)
+	if field == nil || stmt.Tok != token.INC {
+		return nil
+	}
+	return []sink{{kind: fieldWrite, mode: downstream, field: field, grows: stmt.X}}
+}
+
+func (s *state) selectedField(expr ast.Expr) *types.Var {
+	selector, ok := expr.(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	selection := s.pass.TypesInfo.Selections[selector]
+	if selection == nil || selection.Kind() != types.FieldVal {
+		return nil
+	}
+	if field, ok := selection.Obj().(*types.Var); ok {
+		return field
+	}
+	return nil
+}
+
 func (s *state) assignedFields(assign *ast.AssignStmt) []sink {
 	if len(assign.Lhs) != len(assign.Rhs) {
 		return nil
 	}
 	var found []sink
 	for i, lhs := range assign.Lhs {
-		selector, ok := lhs.(*ast.SelectorExpr)
-		if !ok {
+		field := s.selectedField(lhs)
+		if field == nil {
 			continue
 		}
-		selection := s.pass.TypesInfo.Selections[selector]
-		if selection == nil || selection.Kind() != types.FieldVal {
-			continue
+		written := sink{
+			kind: fieldWrite, exprs: []ast.Expr{assign.Rhs[i]}, mode: downstream, field: field,
 		}
-		if field, isVar := selection.Obj().(*types.Var); isVar {
-			found = append(found, sink{
-				kind: fieldWrite, exprs: []ast.Expr{assign.Rhs[i]}, mode: downstream, field: field,
-			})
+		if assign.Tok == token.ADD_ASSIGN {
+			written.grows = lhs
 		}
+		found = append(found, written)
 	}
 	return found
 }

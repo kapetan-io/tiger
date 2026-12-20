@@ -60,9 +60,11 @@ func clampedToLength(requests []string) {
 	start(min(configured, len(requests))) // want `TS-C09: this value sets how many goroutines` `TS-C09: this length sets how many goroutines`
 }
 
-func rejectedAboveLength(n int, requests []string) { // want rejectedAboveLength:`\[0\] ceiling \[0\]`
+// Lowering n to a length never raises it, so n keeps the ceiling its callers
+// must give it, the same as n = min(n, len(requests)).
+func loweredToLength(n int, requests []string) { // want loweredToLength:`\[0\] ceiling \[0\]`
 	if n > len(requests) {
-		n = len(requests) // want `TS-C09: this length sets how many goroutines`
+		n = len(requests)
 	}
 	var wg sync.WaitGroup
 	for range n {
@@ -71,6 +73,6 @@ func rejectedAboveLength(n int, requests []string) { // want rejectedAboveLength
 	wg.Wait()
 }
 
-func rejectedCaller() {
-	rejectedAboveLength(workersMax, nil)
+func loweredCaller() {
+	loweredToLength(workersMax, nil)
 }

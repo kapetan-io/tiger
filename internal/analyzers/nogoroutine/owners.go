@@ -153,14 +153,14 @@ func (o *owners) embeddedField(sel *ast.SelectorExpr) *types.Var {
 	return field.Origin()
 }
 
-func (o *owners) checkStart(counted *loops, sel *ast.SelectorExpr, ancestors []ast.Node) bool {
+func (o *owners) checkStart(enclosing *loops, sel *ast.SelectorExpr, ancestors []ast.Node) bool {
 	group, ok := o.groupMethod(sel, "")
 	if !ok {
 		return false
 	}
 	if called(sel, ancestors) {
-		if loop := counted.uncounted(ancestors); loop != nil {
-			counted.report(sel.Pos(), loop)
+		if loop := enclosing.uncounted(ancestors); loop != nil {
+			enclosing.report(sel.Pos(), loop)
 		}
 	}
 	if !o.waited(group, sel) {

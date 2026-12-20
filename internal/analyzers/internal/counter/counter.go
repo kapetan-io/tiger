@@ -62,6 +62,45 @@ func Limits(scope mutation.Scope, loop ast.Stmt) []ast.Expr {
 	return nil
 }
 
+func Count(scope mutation.Scope, loop ast.Stmt) []ast.Expr {
+	forLoop, ok := loop.(*ast.ForStmt)
+	if !ok {
+		return Limits(scope, loop)
+	}
+	var counts []ast.Expr
+	for _, term := range Terms(scope, forLoop) {
+		start, known := startOf(scope.Info(), forLoop.Init, term.Counter)
+		switch {
+		case !known:
+		case term.Down && constant(scope.Info(), term.Limit):
+			counts = append(counts, start)
+		case !term.Down && constant(scope.Info(), start):
+			counts = append(counts, term.Limit)
+		}
+	}
+	return counts
+}
+
+func startOf(info *types.Info, init ast.Stmt, counter *types.Var) (ast.Expr, bool) {
+	assign, ok := init.(*ast.AssignStmt)
+	if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+		return nil, false
+	}
+	if assign.Tok != token.DEFINE && assign.Tok != token.ASSIGN {
+		return nil, false
+	}
+	ident, ok := ast.Unparen(assign.Lhs[0]).(*ast.Ident)
+	if !ok || info.ObjectOf(ident) != counter {
+		return nil, false
+	}
+	return assign.Rhs[0], true
+}
+
+func constant(info *types.Info, expr ast.Expr) bool {
+	known, ok := info.Types[expr]
+	return ok && known.Value != nil
+}
+
 var addsOrSubtracts = map[token.Token]bool{token.ADD_ASSIGN: true, token.SUB_ASSIGN: true}
 
 func Counted(scope mutation.Scope, loop *ast.ForStmt) bool {

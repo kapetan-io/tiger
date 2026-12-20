@@ -1,8 +1,7 @@
 // Package nogoroutine enforces TS-C02, TS-C03 and TS-C09: every goroutine
 // starts through a group that waits for it, packages that start goroutines
 // check for leaks in their tests, and a loop that starts goroutines counts to
-// a limit instead of running once per item. Whether that limit has a ceiling
-// is limitflow's half of TS-C09.
+// a limit instead of running once per item, whose ceiling limitflow judges.
 package nogoroutine
 
 import (
@@ -36,7 +35,7 @@ const (
 
 func run(pass *analysis.Pass) (any, error) {
 	owners := newOwners(pass)
-	counted := newLoops(pass)
+	enclosing := newLoops(pass)
 	starts := []ast.Node{}
 	for _, file := range pass.Files {
 		var ancestors []ast.Node
@@ -47,10 +46,10 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 			switch stmt := node.(type) {
 			case *ast.GoStmt:
-				check(pass, counted, stmt, ancestors)
+				check(pass, enclosing, stmt, ancestors)
 				starts = append(starts, stmt)
 			case *ast.SelectorExpr:
-				if owners.checkStart(counted, stmt, ancestors) {
+				if owners.checkStart(enclosing, stmt, ancestors) {
 					starts = append(starts, stmt)
 				}
 			}
@@ -62,13 +61,13 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-func check(pass *analysis.Pass, counted *loops, spawn *ast.GoStmt, ancestors []ast.Node) {
-	if insideLoop(ancestors) && inTestFile(pass, spawn.Pos()) {
+func check(pass *analysis.Pass, enclosing *loops, start *ast.GoStmt, ancestors []ast.Node) {
+	if insideLoop(ancestors) && inTestFile(pass, start.Pos()) {
 		return
 	}
-	if loop := counted.uncounted(ancestors); loop != nil {
-		counted.report(spawn.Pos(), loop)
+	if loop := enclosing.uncounted(ancestors); loop != nil {
+		enclosing.report(start.Pos(), loop)
 		return
 	}
-	pass.Report(analysis.Diagnostic{Pos: spawn.Pos(), Category: "TS-C02", Message: msgUnowned})
+	pass.Report(analysis.Diagnostic{Pos: start.Pos(), Category: "TS-C02", Message: msgUnowned})
 }

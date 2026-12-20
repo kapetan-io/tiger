@@ -18,12 +18,19 @@ import (
 // Goal, TS-C09: a goroutine start inside a loop over items fires at the start
 // with the per-item message, and inside a loop with no count with the
 // every-time-around message; when several loops lack a count the innermost
-// decides. A loop that counts to a limit, a counted for loop or a range over
-// an integer as counter.Limits reads them, is silent here because limitflow
-// judges its count where it enters, so a go statement in it fires TS-C02 as
-// outside any loop. Every loop around the start needs a count, and a loop
-// outside a function declaration never has one, because limitflow traces
-// only declarations (compliant_counted.go, failure_counted.go). In a test
+// decides. A loop with a count by counter.Count (a range over an integer, a
+// counted for loop that counts up from a constant, or one that counts down to
+// a constant) is silent here because limitflow judges its count where it
+// enters, so a go statement in it fires TS-C02 as outside any loop; counting
+// up from a variable or down to one has no count (direction.go). Every loop
+// around the start needs a count, and a loop outside a function declaration
+// never has one, because limitflow traces only declarations
+// (compliant_counted.go, failure_counted.go). This analyzer and limitflow
+// must agree on three things for every start to be judged once: what has a
+// count (counter.Count), that only function declarations are traced, and that
+// _test.go files are skipped. Neither requires the other, because the
+// golangci plugin runs a copy of each and analysis.Validate rejects two
+// analyzers that reach the same Fact types through a Requires edge. In a test
 // file a start inside a loop is silent for TS-C09, and a go statement there
 // for TS-C02 too (ADR-0019). A loop that calls a helper which starts the
 // goroutine is a known miss (knownmiss_helper.go).
@@ -147,4 +154,18 @@ func TestCorpus(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), nogoroutine.Analyzer,
 		"ts-c02", "ts-c03", "ts-c03eg", "ts-c03go", "ts-c03ignore", "ts-c03ok",
 		"ts-c03param", "ts-c03tests", "ts-c03verify", "ts-c03dead", "ts-c09")
+}
+
+// TestCountedLoopCorpus runs the TS-C09 start cases for the starts and loop
+// shapes the ts-c09 corpus shows in one form only, and a package whose only
+// starts sit in a capped pool.
+//
+// Goal: a counted loop whose count is a length, a call, or uncapped around a
+// capped loop is silent at the start, since limitflow judges the count; a go
+// statement or TryGo in a loop with no count, a range over a call's slice and
+// a capped loop inside a loop with no count fail at the start; a comment
+// waives nothing (ts-c09); a start in a capped pool still needs a goleak
+// check (ts-c03counted).
+func TestCountedLoopCorpus(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), nogoroutine.Analyzer, "ts-c03counted")
 }

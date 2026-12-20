@@ -75,3 +75,35 @@ func TestCeilingCorpus(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), limitflow.Analyzer,
 		"ts-c09/pool", "ts-c09")
 }
+
+// TestCeilingShapesCorpus runs the TS-C09 count cases for each goroutine
+// start the rule names and for the clamp spellings the ts-c09 corpus shows in
+// one form only.
+//
+// Goal: a go statement, Go and TryGo on sync.WaitGroup and errgroup.Group
+// each pass with a constant or clamped count and fail with a length; an if
+// that rejects by return or panic in a caller clears the argument; a field
+// clamped behind an if or from a dereferenced value passes; a config field
+// read as an argument and a same-package call in a loop header fail where
+// they sit; an uncapped outer loop around a capped inner one fails; a comment
+// waives nothing; a test file's call and a hand-written write to a field only
+// a generated loop reads stay silent (compliant.go, failure.go,
+// compliant_caller_test.go, compliant_generated*.go).
+func TestCeilingShapesCorpus(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), limitflow.Analyzer, "ts-c09shapes")
+}
+
+// TestCeilingWritesCorpus runs the TS-C09 count cases where the count's
+// ceiling depends on the loop's direction, on every write to a field, on how
+// a local grows, or on a helper declared after its caller.
+//
+// Goal: a loop that counts down is judged at its start value; a field's
+// positional literal, ++ and += writes are judged like a keyed write, and
+// growing a field or a local has no ceiling; a field another package wrote
+// before this package was checked has no ceiling where a loop reads it; and a
+// helper's result is known before any loop is judged, so declaration order
+// changes no finding (failure.go, compliant.go, config).
+func TestCeilingWritesCorpus(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), limitflow.Analyzer,
+		"ts-c09writes/config", "ts-c09writes")
+}
