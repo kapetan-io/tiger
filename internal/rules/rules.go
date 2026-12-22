@@ -143,6 +143,11 @@ var customRules = []CustomRule{
 		Title:    "no spawning work in direct reaction to an external event",
 	},
 	{
+		Category: "TS-C09-ceiling", RuleID: "TS-C09", Analyzer: limitflow.Analyzer,
+		Severity: SeverityBlocking,
+		Title:    "a goroutine loop's count has a ceiling where the count enters the program",
+	},
+	{
 		Category: "TS-C05", RuleID: "TS-C05", Analyzer: selectctx.Analyzer,
 		Severity: SeverityBlocking,
 		Patterns: []string{"shutdown-loop"},

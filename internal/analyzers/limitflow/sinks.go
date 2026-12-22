@@ -2,12 +2,13 @@ package limitflow
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 	"slices"
 
 	"github.com/kapetan-io/tiger/internal/analyzers/internal/condition"
 	"github.com/kapetan-io/tiger/internal/analyzers/internal/counter"
-	"github.com/kapetan-io/tiger/internal/analyzers/internal/intrange"
+	"github.com/kapetan-io/tiger/internal/analyzers/internal/goroutine"
 )
 
 type sinkKind int
@@ -27,20 +28,22 @@ const (
 
 type sink struct {
 	kind   sinkKind
-	expr   ast.Expr
+	exprs  []ast.Expr
 	mode   reach
+	demand strength
 	callee *types.Func
 	index  int
 	field  *types.Var
+	grows  ast.Expr
 }
 
-func (s *state) active(candidate sink) bool {
+func (s *state) active(candidate *sink) bool {
 	if candidate.kind == callArg {
-		return slices.Contains(s.limitParamsOf(candidate.callee), candidate.index)
+		return slices.Contains(s.limitParamsOf(candidate.callee, candidate.demand), candidate.index)
 	}
 	if candidate.kind == fieldWrite {
 		key := s.fieldKey(candidate.field)
-		return key != "" && s.limitFields[key]
+		return key != "" && s.carriers[candidate.demand].fields[key]
 	}
 	return true
 }
@@ -52,25 +55,45 @@ func (s *state) sinksIn(fn *function) []sink {
 		case *ast.ForStmt:
 			found = append(found, s.limitsOf(fn, node)...)
 		case *ast.RangeStmt:
-			if intrange.IsInteger(s.pass.TypesInfo.TypeOf(node.X)) {
-				found = append(found, sink{kind: loopLimit, expr: node.X, mode: atHeader})
-			}
+			found = append(found, s.limitsOf(fn, node)...)
 		case *ast.CallExpr:
-			found = append(found, s.argumentsOf(node)...)
+			found = append(found, bothStrengths(s.argumentsOf(node))...)
 		case *ast.CompositeLit:
-			found = append(found, s.literalFields(node)...)
+			written := s.literalFields(node)
+			found = append(found, bothStrengths(written.keyed)...)
+			found = append(found, written.positional...)
 		case *ast.AssignStmt:
-			found = append(found, s.assignedFields(node)...)
+			found = append(found, bothStrengths(s.assignedFields(node))...)
+		case *ast.IncDecStmt:
+			found = append(found, bothStrengths(s.incrementedField(node))...)
 		}
 		return true
 	})
 	return found
 }
 
-func (s *state) limitsOf(fn *function, loop *ast.ForStmt) []sink {
+func (s *state) limitsOf(fn *function, loop ast.Stmt) []sink {
 	var found []sink
-	for _, term := range counter.Terms(fn.scope, loop) {
-		found = append(found, sink{kind: loopLimit, expr: term.Limit, mode: atHeader})
+	for _, limit := range counter.Limits(fn.scope, loop) {
+		found = append(found, sink{kind: loopLimit, exprs: []ast.Expr{limit}, mode: atHeader})
+	}
+	if fn.generated || !goroutine.StartsWithin(s.pass.TypesInfo, loop) {
+		return found
+	}
+	if counts := counter.Count(fn.scope, loop); len(counts) > 0 {
+		found = append(found, sink{
+			kind: loopLimit, exprs: counts, mode: atHeader, demand: ceiling,
+		})
+	}
+	return found
+}
+
+func bothStrengths(bounds []sink) []sink {
+	found := slices.Clone(bounds)
+	for i := range bounds {
+		candidate := bounds[i]
+		candidate.demand = ceiling
+		found = append(found, candidate)
 	}
 	return found
 }
@@ -87,7 +110,8 @@ func (s *state) argumentsOf(call *ast.CallExpr) []sink {
 			continue
 		}
 		found = append(found, sink{
-			kind: callArg, expr: arg, mode: downstream, callee: callee, index: i - offset,
+			kind: callArg, exprs: []ast.Expr{arg}, mode: downstream, callee: callee,
+			index: i - offset,
 		})
 	}
 	return found
@@ -122,11 +146,17 @@ func (s *state) callee(call *ast.CallExpr) *types.Func {
 	return fn.Origin()
 }
 
-func (s *state) literalFields(literal *ast.CompositeLit) []sink {
-	var found []sink
-	for _, element := range literal.Elts {
+type literalWrites struct {
+	keyed      []sink
+	positional []sink
+}
+
+func (s *state) literalFields(literal *ast.CompositeLit) literalWrites {
+	var found, positional []sink
+	for i, element := range literal.Elts {
 		pair, ok := element.(*ast.KeyValueExpr)
 		if !ok {
+			positional = append(positional, s.positionalField(literal, i, element)...)
 			continue
 		}
 		key, ok := pair.Key.(*ast.Ident)
@@ -135,11 +165,52 @@ func (s *state) literalFields(literal *ast.CompositeLit) []sink {
 		}
 		if field, isVar := s.pass.TypesInfo.Uses[key].(*types.Var); isVar && field.IsField() {
 			found = append(found, sink{
-				kind: fieldWrite, expr: pair.Value, mode: downstream, field: field,
+				kind: fieldWrite, exprs: []ast.Expr{pair.Value}, mode: downstream, field: field,
 			})
 		}
 	}
-	return found
+	return literalWrites{keyed: found, positional: positional}
+}
+
+func (s *state) positionalField(literal *ast.CompositeLit, i int, value ast.Expr) []sink {
+	typ := s.pass.TypesInfo.TypeOf(literal)
+	if typ == nil {
+		return nil
+	}
+	if pointer, ok := typ.Underlying().(*types.Pointer); ok {
+		typ = pointer.Elem()
+	}
+	fields, ok := typ.Underlying().(*types.Struct)
+	if !ok || i >= fields.NumFields() {
+		return nil
+	}
+	return []sink{{
+		kind: fieldWrite, exprs: []ast.Expr{value}, mode: downstream,
+		field: fields.Field(i), demand: ceiling,
+	}}
+}
+
+func (s *state) incrementedField(stmt *ast.IncDecStmt) []sink {
+	field := s.selectedField(stmt.X)
+	if field == nil || stmt.Tok != token.INC {
+		return nil
+	}
+	return []sink{{kind: fieldWrite, mode: downstream, field: field, grows: stmt.X}}
+}
+
+func (s *state) selectedField(expr ast.Expr) *types.Var {
+	selector, ok := ast.Unparen(expr).(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	selection := s.pass.TypesInfo.Selections[selector]
+	if selection == nil || selection.Kind() != types.FieldVal {
+		return nil
+	}
+	if field, ok := selection.Obj().(*types.Var); ok {
+		return field
+	}
+	return nil
 }
 
 func (s *state) assignedFields(assign *ast.AssignStmt) []sink {
@@ -148,20 +219,41 @@ func (s *state) assignedFields(assign *ast.AssignStmt) []sink {
 	}
 	var found []sink
 	for i, lhs := range assign.Lhs {
-		selector, ok := lhs.(*ast.SelectorExpr)
-		if !ok {
+		field := s.selectedField(lhs)
+		if field == nil {
 			continue
 		}
-		selection := s.pass.TypesInfo.Selections[selector]
-		if selection == nil || selection.Kind() != types.FieldVal {
-			continue
+		written := sink{
+			kind: fieldWrite, exprs: []ast.Expr{assign.Rhs[i]}, mode: downstream, field: field,
 		}
-		if field, isVar := selection.Obj().(*types.Var); isVar {
-			found = append(found, sink{
-				kind: fieldWrite, expr: assign.Rhs[i], mode: downstream, field: field,
-			})
+		plain := assign.Tok == token.ASSIGN || assign.Tok == token.DEFINE
+		if !plain {
+			written.grows = lhs
+		} else if s.readsItself(assign, i) {
+			written.grows = lhs
+		}
+		found = append(found, written)
+	}
+	return found
+}
+
+func (s *state) readsItself(assign *ast.AssignStmt, i int) bool {
+	value := assign.Rhs[i]
+	want := s.identity(assign.Lhs[i])
+	if call, ok := ast.Unparen(value).(*ast.CallExpr); ok && s.isBuiltin(call, "min") {
+		for _, arg := range call.Args {
+			if s.identity(arg) == want {
+				return false
+			}
 		}
 	}
+	found := false
+	ast.Inspect(value, func(n ast.Node) bool {
+		if expr, ok := n.(ast.Expr); ok && s.identity(expr) == want {
+			found = true
+		}
+		return !found
+	})
 	return found
 }
 

@@ -12,14 +12,6 @@ func notifyGroup(entries []string) {
 	wg.Wait()
 }
 
-func notifyGroupCounted(count int) {
-	var wg sync.WaitGroup
-	for i := 0; i < count; i++ {
-		wg.Go(func() { notifyOne("tick") }) // want `TS-C09: this loop starts a goroutine per item`
-	}
-	wg.Wait()
-}
-
 // A Go call outside a loop stays accepted when its Wait is reached.
 func notifyOnce(entry string) {
 	var wg sync.WaitGroup

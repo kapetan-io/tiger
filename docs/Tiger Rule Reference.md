@@ -1291,11 +1291,14 @@ func awaitWithShutdown(ctx context.Context, values chan int) (int, error) {
 Spawning one goroutine per incoming item, with a `go` statement or a `sync.WaitGroup.Go`,
 `errgroup.Group.Go` or `TryGo` call inside a loop, lets outside events set the code's pace,
 not the code itself. A burst of requests becomes a burst of goroutines, with no limit on how
-many run at once. Putting items in a bounded queue and draining it from one worker gives
-you batching and back pressure. The queue's size becomes the one place that decides how
-fast work happens.
+many run at once. Putting items in a bounded queue and having a fixed number of workers drain
+it gives you batching and back pressure. The queue's size and the number of workers become
+the places that decide how fast work happens.
 
-Code that fires it:
+*(Amended 2026-12-19: a loop that counts to a ceiling is accepted, and the count is judged
+where it enters the program.)*
+
+Code that fires it, a loop over items:
 
 ```go
 func Notify(entries []string) {
@@ -1306,10 +1309,26 @@ func Notify(entries []string) {
 ```
 
 ```
-dispatcher.go:5:3: TS-C09: this loop starts a goroutine per item, so the goroutines react to each item instead of working at their own pace — append the items to a bounded queue and drain it from one supervisor goroutine
+dispatcher.go:5:3: TS-C09: this loop starts a goroutine per item, so a burst of items becomes a burst of goroutines — put the items on a bounded queue and start a fixed number of workers that drain it, such as for range workersMax
 ```
 
-The compliant rewrite:
+A loop with no count, such as `for {}` or `for ready() {}`, fires at the start too:
+
+```go
+func Serve(accept func() Conn) {
+	var wg sync.WaitGroup
+	for {
+		conn := accept()
+		wg.Go(func() { handle(conn) })
+	}
+}
+```
+
+```
+server.go:5:3: TS-C09: this loop starts a goroutine every time around and nothing limits how many times it runs — start a fixed number of workers before the loop, such as for range workersMax, and have the loop hand them work on a bounded queue
+```
+
+The compliant rewrite with one worker:
 
 ```go
 const queueCapacity = 64
@@ -1327,19 +1346,160 @@ func drain(queue []string) {
 }
 ```
 
-A `wg.Go(...)`, `group.Go(...)` or `group.TryGo(...)` inside the loop fires the same finding
-as the `go` statement, even when the group's `Wait` is reached, because the number of
-goroutines still follows the input. A group with `SetLimit` is still reported, because the
-limit caps how many goroutines run at once but not how many the loop starts. The rule has no
-exemption for it. The compliant rewrite above applies to all of them.
+The compliant rewrite with a fixed number of workers, for code whose job is to run several
+at once:
 
-Known gap: a `Go` method saved in a variable (`start := wg.Go`) and called in the loop is not
-seen, because the rule reads the call, not where the method value came from.
+```go
+const workersMax = 16
+
+func Notify(entries []string) {
+	var wg sync.WaitGroup
+	for worker := range workersMax {
+		wg.Go(func() {
+			for i := worker; i < len(entries); i += workersMax {
+				notifyOne(entries[i])
+			}
+		})
+	}
+	wg.Wait()
+}
+```
+
+A loop that starts goroutines is accepted when it counts to a number with a ceiling: a
+constant, or a value clamped against a constant maximum, by `min(n, workersMax)` or by an
+`if n > workersMax` that returns, breaks or panics. The count is followed the way TS-S02
+follows a loop limit, through parameters, struct fields and function results, and judged
+where it enters the program. A clamp in a caller, in another package or at a struct field's
+write counts, so `Start(min(cfg.Workers, workersMax))` passes when `Start(n int)` holds
+`for range n { wg.Go(work) }`. A count without a ceiling is reported where it enters, under
+`TS-C09-ceiling` below.
+
+A loop is read as counted when it is a range over an integer (`for range n`) or a `for`
+loop whose condition compares a counter with a limit, whose post statement steps the counter
+by a constant, and whose body neither writes the counter nor lets it escape. Its count is the
+limit when the counter counts up, as in `for i := 0; i < n; i++` or `for j := i + 1; j < n; j++`,
+and the start in its own init when it counts down to a constant, as in
+`for i := n; i > 0; i--`. A loop that counts down to a variable has no count. A package variable in the
+condition is not read as a limit, because the loop could see it change; copy it to a local
+first. Any other loop is a loop with no count and fires at the start.
+
+Every loop around the start needs a count, so a capped loop inside a loop over items still
+fires at the start. An outer counted loop is still judged for its ceiling, so
+`for range configured { for _, item := range items { wg.Go(...) } }` prints two TS-C09
+findings, and fixing the count does not clear the per-item one. A loop outside a function
+declaration, such as one in a package-level function literal, always fires at the start,
+even when it counts to a constant, because the count is traced only in function
+declarations; move the loop into a named function.
+
+An accepted loop is still held to the other goroutine rules: a `go` statement in it is
+TS-C02's goroutine nobody owns, a group with no `Wait` is TS-C02 too, and the package needs
+the leak check TS-C03 asks for.
+
+A group with `SetLimit` in a loop over items is still reported, because the limit caps how
+many goroutines run at once but not how many the loop starts. The rule does not read
+`SetLimit`; use a counted loop of workers instead.
+
+Known gaps: a `Go` method saved in a variable (`start := wg.Go`) and called in the loop is
+not seen, because the rule reads the call, not where the method value came from. A loop that
+calls a helper which starts the goroutine is not seen either.
 
 **Not checked in tests:** `_test.go` files are skipped for this rule. A concurrency test
 starts one goroutine per request on purpose, and a single-worker queue would defeat it.
 The same loop in a non-test file still fires. A goroutine started outside a loop in a test
 is still TS-C02.
+
+<!-- rule: TS-C09-ceiling -->
+### TS-C09 (ceiling) — a goroutine loop's count has a ceiling where the count enters the program
+
+**Severity:** blocking — a finding fails the run.
+
+The count of a loop that starts goroutines must have a ceiling: a constant, or a value
+clamped against a constant maximum. The finding lands on the expression where the count
+enters the program, which is the line to change: the loop header for a package variable or a
+call, the argument for a parameter, the written value for a struct field.
+
+*(Added 2026-12-19.)*
+
+Code that fires it, a count with no upper limit:
+
+```go
+func Start(n int) {
+	var wg sync.WaitGroup
+	for range n {
+		wg.Go(work)
+	}
+	wg.Wait()
+}
+
+func Run(cfg Config) {
+	Start(cfg.Workers)
+}
+```
+
+```
+pool.go:10:8: TS-C09: this value sets how many goroutines a loop starts and has no upper limit where it enters — clamp it against a declared maximum, for example min(n, workersMax) with const workersMax = 16, or reject it with if n > workersMax
+```
+
+A count that is a length fires as well, wherever it sits: in the loop header, in a variable,
+in an argument, in a helper's result, as a slice's range key, or as the maximum of a clamp.
+A length grows with the items, so it is never a ceiling, though it bounds a plain loop for
+TS-S02:
+
+```go
+func Fetch(requests []Request) {
+	Start(len(requests))
+}
+```
+
+```
+fetch.go:2:8: TS-C09: this length sets how many goroutines a loop starts, so a burst of items becomes a burst of goroutines — start a fixed number of workers, such as for range workersMax, and have them drain the items from a bounded queue
+```
+
+The compliant rewrite clamps the count where it enters:
+
+```go
+const workersMax = 16
+
+func Run(cfg Config) {
+	Start(min(cfg.Workers, workersMax))
+}
+```
+
+A call the trace cannot see into, such as `runtime.NumCPU()`, a function literal's
+parameter, and a count grown by `n++`, a compound assignment such as `n += x` or `n *= 2`, or
+a write that reads itself such as `n = n + x` have no ceiling either; clamp each the same
+way. A struct field counts as written wherever a keyed or positional literal, an assignment,
+`++` or a compound assignment writes it. A loop that reads a field of a struct from another
+package is judged at the read, unless that package's own goroutine loops already ask for a
+ceiling on the field, because its writes there were checked before this package was.
+
+Lowering a count never raises it, so `n = min(n, len(jobs))` and
+`if n > len(jobs) { n = len(jobs) }` both keep the ceiling `n` already had from its caller.
+The `if` form counts only when the assignment is the first statement in the `if` body and
+the compared value calls no function, so the condition still describes the value assigned.
+
+A loop whose condition joins two limits with `&&` stops at the smaller. When one limit is a
+constant or is clamped in the loop's own function, the loop has a ceiling. When both limits
+are parameters, callers must give a ceiling to the one with fewer parameters behind it, the
+first on a tie, and a ceiling on the other limit alone still fires.
+
+A constant at least half its type's maximum is reported only by TS-S02, as too large, and
+TS-C09 adds no finding. A value that fails both this rule and TS-S02 is reported once, with
+the TS-C09 message.
+
+Known gaps: a count that is a parameter of a function nothing calls is never judged, and a
+count passed through a function value or an interface method is not followed, as for TS-S02.
+A loop that counts up is judged by its limit alone, and one that counts down to a constant
+by its start alone, so a very negative constant at the other end, such as
+`for i := -1 << 40; i < workersMax; i++`, is not caught. A field that grows by reading the
+same field of another value, as in `next.size = prev.size + 1`, is not seen as growth. A
+field written through a pointer, a multi-value assignment, a range clause or a function
+such as `fmt.Sscan` is not judged, as for TS-S02.
+A goroutine loop in a generated file is not checked, and neither are the counts its callers
+pass it, because tiger drops findings inside generated files. A loop whose count is a
+parameter can produce one finding per caller. A `//nolint` or golangci exclusion at the
+goroutine start does not cover these, because they sit where the count enters, often in a
+caller.
 
 <!-- rule: TS-C12 -->
 ### TS-C12 — channel types are declared in one file per package

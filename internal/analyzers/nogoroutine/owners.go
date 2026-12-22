@@ -11,17 +11,11 @@ import (
 	"golang.org/x/tools/go/cfg"
 
 	"github.com/kapetan-io/tiger/assert"
+	"github.com/kapetan-io/tiger/internal/analyzers/internal/goroutine"
 	"github.com/kapetan-io/tiger/internal/analyzers/internal/ownership"
 	"github.com/kapetan-io/tiger/internal/analyzers/internal/stopcase"
 	"github.com/kapetan-io/tiger/internal/worklist"
 )
-
-var groupTypes = map[string]bool{
-	"sync.WaitGroup":                   true,
-	"golang.org/x/sync/errgroup.Group": true,
-}
-
-var startMethods = map[string]bool{"Go": true, "TryGo": true}
 
 type owners struct {
 	pass      *analysis.Pass
@@ -88,29 +82,14 @@ func (o *owners) noteOutside(sel *ast.SelectorExpr) {
 }
 
 func (o *owners) groupMethod(sel *ast.SelectorExpr, want string) (*types.Var, bool) {
-	fn, ok := o.pass.TypesInfo.Uses[sel.Sel].(*types.Func)
+	fn, ok := goroutine.GroupMethod(o.pass.TypesInfo, sel)
 	if !ok {
 		return nil, false
 	}
-	if want == "" && !startMethods[fn.Name()] {
+	if want == "" && !goroutine.StartMethod(fn) {
 		return nil, false
 	}
 	if want != "" && fn.Name() != want {
-		return nil, false
-	}
-	recv := fn.Signature().Recv()
-	if recv == nil {
-		return nil, false
-	}
-	typ := types.Unalias(recv.Type())
-	if ptr, isPtr := typ.(*types.Pointer); isPtr {
-		typ = types.Unalias(ptr.Elem())
-	}
-	named, ok := typ.(*types.Named)
-	if !ok || named.Obj().Pkg() == nil {
-		return nil, false
-	}
-	if !groupTypes[named.Obj().Pkg().Path()+"."+named.Obj().Name()] {
 		return nil, false
 	}
 	if embedded := o.embeddedField(sel); embedded != nil {
@@ -174,13 +153,15 @@ func (o *owners) embeddedField(sel *ast.SelectorExpr) *types.Var {
 	return field.Origin()
 }
 
-func (o *owners) checkStart(sel *ast.SelectorExpr, ancestors []ast.Node) bool {
+func (o *owners) checkStart(enclosing *loops, sel *ast.SelectorExpr, ancestors []ast.Node) bool {
 	group, ok := o.groupMethod(sel, "")
 	if !ok {
 		return false
 	}
-	if called(sel, ancestors) && insideLoop(ancestors) {
-		reportReactive(o.pass, sel.Pos())
+	if called(sel, ancestors) {
+		if loop := enclosing.uncounted(ancestors); loop != nil {
+			enclosing.report(sel.Pos(), loop)
+		}
 	}
 	if !o.waited(group, sel) {
 		o.pass.Report(analysis.Diagnostic{

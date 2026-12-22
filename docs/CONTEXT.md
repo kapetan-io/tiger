@@ -191,6 +191,16 @@ element type does not count. TS-S23 narrows it for its own question: a channel t
 does not close is the stop case only when its case ends in a `return`.
 _Avoid_: shutdown channel (the name-based recognition ADR-0020 removed)
 
+**Goroutine start**:
+A `go` statement, or a called `Go` or `TryGo` on a `sync.WaitGroup` or `errgroup.Group`.
+_Avoid_: spawn
+
+**Ceiling**:
+An upper limit on how many goroutines a loop starts that the code states: a constant, or a clamp
+against a constant maximum. A length is never a ceiling. TS-C09 accepts a loop that starts
+goroutines when it counts to a ceiling.
+_Avoid_: bound (TS-S02's wider notion, which accepts a length), cap
+
 **Open enum**:
 A named type marked `//tiger:openenum <reason>` whose vocabulary is deliberately extensible; switches
 over it need a default arm but not exhaustiveness or `assert.Unreachable`. Recognized

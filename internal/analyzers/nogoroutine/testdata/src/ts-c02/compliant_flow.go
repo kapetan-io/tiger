@@ -259,7 +259,7 @@ func dispatchLoop(ctx context.Context, jobs chan func()) error {
 			wg.Wait()
 			return nil
 		case job := <-jobs:
-			wg.Go(job) // want `TS-C09: this loop starts a goroutine per item`
+			wg.Go(job) // want `TS-C09: this loop starts a goroutine every time around`
 		}
 	}
 }
@@ -278,7 +278,7 @@ func (d *dispatcher) Run(ctx context.Context) error {
 			d.wg.Wait()
 			return nil
 		case job := <-d.jobs:
-			d.wg.Go(job) // want `TS-C09: this loop starts a goroutine per item`
+			d.wg.Go(job) // want `TS-C09: this loop starts a goroutine every time around`
 		}
 	}
 }

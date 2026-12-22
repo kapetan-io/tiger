@@ -221,21 +221,36 @@ func (t *tracer) assignsMin(assign *ast.AssignStmt, want string) bool {
 	return t.clampsItself(assign.Rhs[0])
 }
 
-func (t *tracer) isBuiltin(call *ast.CallExpr, name string) bool {
+func (s *state) isBuiltin(call *ast.CallExpr, name string) bool {
 	ident, ok := ast.Unparen(call.Fun).(*ast.Ident)
 	if !ok {
 		return false
 	}
-	builtin, ok := t.s.pass.TypesInfo.Uses[ident].(*types.Builtin)
-	return ok && builtin.Name() == name
+	builtin, ok := s.pass.TypesInfo.Uses[ident].(*types.Builtin)
+	return ok && (name == "" || builtin.Name() == name)
+}
+
+func (s *state) callsFunction(expr ast.Expr) bool {
+	found := false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok && !s.isBuiltin(call, "") &&
+			s.pass.TypesInfo.Types[call.Fun].IsValue() {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 func (t *tracer) declaredMaximum(expr ast.Expr) bool {
 	if t.reachable(expr) {
 		return true
 	}
+	if t.demand == ceiling {
+		return false
+	}
 	call, ok := ast.Unparen(expr).(*ast.CallExpr)
-	return ok && (t.isBuiltin(call, "len") || t.isBuiltin(call, "cap"))
+	return ok && (t.s.isBuiltin(call, "len") || t.s.isBuiltin(call, "cap"))
 }
 
 func (t *tracer) reachable(expr ast.Expr) bool {
@@ -305,7 +320,7 @@ func (t *tracer) leaves(body *ast.BlockStmt, want string) bool {
 		if !ok {
 			return false
 		}
-		return t.isBuiltin(call, "panic")
+		return t.s.isBuiltin(call, "panic")
 	}
 	return false
 }

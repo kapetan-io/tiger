@@ -4,14 +4,6 @@ package fixture
 
 import "sync"
 
-func notifyRangeInt(count int) {
-	var wg sync.WaitGroup
-	for range count {
-		wg.Go(func() { notifyOne("tick") }) // want `TS-C09: this loop starts a goroutine per item`
-	}
-	wg.Wait()
-}
-
 func notifyRangeFunc(entries func(yield func(string) bool)) {
 	var wg sync.WaitGroup
 	for entry := range entries {
